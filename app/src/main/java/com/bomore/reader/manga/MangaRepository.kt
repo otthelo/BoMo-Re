@@ -20,11 +20,12 @@ class MangaRepository {
         } else {
             trimmed
         }
-        // Normalize common alias ehentai.net -> https://e-hentai.org
+        // Normalize common aliases
         url = url.replace("http://ehentai.net", "https://e-hentai.org", ignoreCase = true)
             .replace("https://ehentai.net", "https://e-hentai.org", ignoreCase = true)
             .replace("http://www.ehentai.net", "https://e-hentai.org", ignoreCase = true)
             .replace("http://e-hentai.org", "https://e-hentai.org", ignoreCase = true)
+            .replace("http://nhentai.net", "https://nhentai.net", ignoreCase = true)
         return url
     }
 
@@ -36,10 +37,10 @@ class MangaRepository {
                 val doc = fetchDocument(targetUrl)
 
                 val host = runCatching { URI(targetUrl).host.orEmpty() }.getOrDefault("")
-                if (host.contains("e-hentai.org") || host.contains("exhentai.org")) {
-                    parseEHentaiList(doc)
-                } else {
-                    parseGenericList(doc)
+                when {
+                    host.contains("e-hentai.org") || host.contains("exhentai.org") -> parseEHentaiList(doc)
+                    host.contains("nhentai.net") -> parseNHentaiList(doc)
+                    else -> parseGenericList(doc)
                 }
             }
         }
@@ -49,10 +50,10 @@ class MangaRepository {
             runCatching {
                 val doc = fetchDocument(detailUrl)
                 val host = runCatching { URI(detailUrl).host.orEmpty() }.getOrDefault("")
-                if (host.contains("e-hentai.org") || host.contains("exhentai.org")) {
-                    parseEHentaiGalleryPages(doc)
-                } else {
-                    parseGenericReaderPages(doc)
+                when {
+                    host.contains("e-hentai.org") || host.contains("exhentai.org") -> parseEHentaiGalleryPages(doc)
+                    host.contains("nhentai.net") -> parseNHentaiGalleryPages(doc)
+                    else -> parseGenericReaderPages(doc)
                 }
             }
         }
@@ -65,6 +66,9 @@ class MangaRepository {
                 }
                 val doc = fetchDocument(page.pageUrl)
                 val img = doc.selectFirst("#img")?.absUrl("src")
+                    ?: doc.selectFirst("#image-container img")?.let {
+                        it.absUrl("data-src").ifBlank { it.absUrl("src") }
+                    }
                     ?: doc.selectFirst("img#image, .reader img, main img")?.let {
                         it.absUrl("data-src").ifBlank { it.absUrl("src") }
                     }
@@ -75,6 +79,18 @@ class MangaRepository {
 
     private fun buildPageUrl(baseUrl: String, query: String, page: Int): String {
         val isEHentai = baseUrl.contains("e-hentai.org") || baseUrl.contains("exhentai.org")
+        val isNHentai = baseUrl.contains("nhentai.net")
+
+        if (isNHentai) {
+            val cleanBase = baseUrl.trimEnd('/')
+            return if (query.isNotBlank()) {
+                val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+                if (page > 0) "$cleanBase/search/?q=$encoded&page=${page + 1}" else "$cleanBase/search/?q=$encoded"
+            } else {
+                if (page > 0) "$cleanBase/?page=${page + 1}" else "$cleanBase/"
+            }
+        }
+
         if (!isEHentai) {
             if (query.isBlank() && page == 0) return baseUrl
             val sep = if (baseUrl.contains("?")) "&" else "?"
@@ -160,6 +176,39 @@ class MangaRepository {
 
     private fun parseEHentaiGalleryPages(doc: Document): List<MangaPage> {
         val links = doc.select("#gdt a[href*=/s/]")
+        return links.mapIndexed { index, el ->
+            MangaPage(
+                index = index,
+                pageUrl = el.absUrl("href"),
+                directImageUrl = null
+            )
+        }
+    }
+
+    private fun parseNHentaiList(doc: Document): List<MangaItem> {
+        val cards = doc.select(".gallery")
+        return cards.mapNotNull { card ->
+            val linkEl = card.selectFirst("a.cover") ?: return@mapNotNull null
+            val detailUrl = linkEl.absUrl("href")
+            if (detailUrl.isBlank()) return@mapNotNull null
+
+            val imgEl = card.selectFirst("img")
+            val coverUrl = imgEl?.let {
+                it.absUrl("data-src").ifBlank { it.absUrl("src") }
+            }.orEmpty()
+            val title = card.selectFirst(".caption")?.text().orEmpty().ifBlank { "Tanpa Judul" }
+
+            MangaItem(
+                title = title,
+                coverUrl = coverUrl,
+                detailUrl = detailUrl,
+                category = "nhentai"
+            )
+        }
+    }
+
+    private fun parseNHentaiGalleryPages(doc: Document): List<MangaPage> {
+        val links = doc.select("#thumbnail-container a.gallerythumb")
         return links.mapIndexed { index, el ->
             MangaPage(
                 index = index,

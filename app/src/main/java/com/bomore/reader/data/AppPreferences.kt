@@ -28,7 +28,8 @@ class AppPreferences(private val context: Context) {
         private val KEY_DOH_PROVIDER = stringPreferencesKey("doh_provider")
 
         val DEFAULT_SOURCES = listOf(
-            MangaSource(id = "ehentai", name = "E-Hentai", url = "https://e-hentai.org/")
+            MangaSource(id = "ehentai", name = "E-Hentai", url = "https://e-hentai.org/"),
+            MangaSource(id = "nhentai", name = "nhentai", url = "https://nhentai.net/")
         )
     }
 
