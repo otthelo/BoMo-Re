@@ -1,0 +1,2 @@
+-keep class com.bomore.reader.** { *; }
+-dontwarn org.jsoup.**
