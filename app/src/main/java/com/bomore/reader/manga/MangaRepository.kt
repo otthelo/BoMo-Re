@@ -6,6 +6,7 @@ import com.bomore.reader.network.BypassNetworkClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
+import org.json.JSONObject
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import java.net.URI
@@ -34,12 +35,15 @@ class MangaRepository {
             runCatching {
                 val baseUrl = normalizeUrl(rawUrl)
                 val targetUrl = buildPageUrl(baseUrl, query, page)
-                val doc = fetchDocument(targetUrl)
-
                 val host = runCatching { URI(targetUrl).host.orEmpty() }.getOrDefault("")
+
+                if (host.contains("nhentai.net")) {
+                    return@runCatching fetchNHentaiApiList(query, page)
+                }
+
+                val doc = fetchDocument(targetUrl)
                 when {
                     host.contains("e-hentai.org") || host.contains("exhentai.org") -> parseEHentaiList(doc)
-                    host.contains("nhentai.net") -> parseNHentaiList(doc)
                     else -> parseGenericList(doc)
                 }
             }
@@ -48,11 +52,14 @@ class MangaRepository {
     suspend fun fetchMangaPages(detailUrl: String): Result<List<MangaPage>> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val doc = fetchDocument(detailUrl)
                 val host = runCatching { URI(detailUrl).host.orEmpty() }.getOrDefault("")
+                if (host.contains("nhentai.net")) {
+                    return@runCatching fetchNHentaiApiPages(detailUrl)
+                }
+
+                val doc = fetchDocument(detailUrl)
                 when {
                     host.contains("e-hentai.org") || host.contains("exhentai.org") -> parseEHentaiGalleryPages(doc)
-                    host.contains("nhentai.net") -> parseNHentaiGalleryPages(doc)
                     else -> parseGenericReaderPages(doc)
                 }
             }
@@ -107,6 +114,85 @@ class MangaRepository {
             if (query.isNotBlank()) add("f_search=${java.net.URLEncoder.encode(query, "UTF-8")}")
         }.joinToString("&")
         return if (params.isEmpty()) "$cleanBase/" else "$cleanBase/?$params"
+    }
+
+    private fun fetchJson(url: String): JSONObject {
+        val request = Request.Builder()
+            .url(url)
+            .header("Accept", "application/json")
+            .get()
+            .build()
+
+        BypassNetworkClient.okHttpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                error("HTTP ${response.code}: Gagal mengambil API $url")
+            }
+            val body = response.body?.string().orEmpty()
+            return JSONObject(body)
+        }
+    }
+
+    private fun fetchNHentaiApiList(query: String, page: Int): List<MangaItem> {
+        val apiPage = page + 1
+        val apiUrl = if (query.isNotBlank()) {
+            val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+            "https://nhentai.net/api/v2/search?query=$encoded&page=$apiPage"
+        } else {
+            "https://nhentai.net/api/v2/galleries?page=$apiPage"
+        }
+
+        val json = fetchJson(apiUrl)
+        val results = json.optJSONArray("result") ?: return emptyList()
+        val items = mutableListOf<MangaItem>()
+
+        for (i in 0 until results.length()) {
+            val obj = results.optJSONObject(i) ?: continue
+            val id = obj.optInt("id", 0)
+            if (id <= 0) continue
+
+            val title = obj.optString("english_title")
+                .takeIf { it.isNotBlank() && it != "null" }
+                ?: obj.optString("japanese_title").takeIf { it.isNotBlank() && it != "null" }
+                ?: "Gallery #$id"
+
+            val thumbPath = obj.optString("thumbnail").trimStart('/')
+            val coverUrl = if (thumbPath.isNotBlank()) "https://t1.nhentai.net/$thumbPath" else ""
+            val numPages = obj.optInt("num_pages", 0)
+
+            items.add(
+                MangaItem(
+                    title = title,
+                    coverUrl = coverUrl,
+                    detailUrl = "https://nhentai.net/g/$id/",
+                    category = if (numPages > 0) "$numPages hal" else "nhentai"
+                )
+            )
+        }
+        return items
+    }
+
+    private fun fetchNHentaiApiPages(detailUrl: String): List<MangaPage> {
+        val idMatch = Regex("/g/(\\d+)").find(detailUrl)
+            ?: error("ID galeri nhentai tidak valid: $detailUrl")
+        val galleryId = idMatch.groupValues[1]
+        val json = fetchJson("https://nhentai.net/api/v2/galleries/$galleryId")
+        val pagesArr = json.optJSONArray("pages") ?: return emptyList()
+
+        val pages = mutableListOf<MangaPage>()
+        for (i in 0 until pagesArr.length()) {
+            val pObj = pagesArr.optJSONObject(i) ?: continue
+            val path = pObj.optString("path").trimStart('/')
+            if (path.isBlank()) continue
+            val fullUrl = "https://i1.nhentai.net/$path"
+            pages.add(
+                MangaPage(
+                    index = i,
+                    pageUrl = "${detailUrl.trimEnd('/')}/${i + 1}/",
+                    directImageUrl = fullUrl
+                )
+            )
+        }
+        return pages
     }
 
     private fun fetchDocument(url: String): Document {
@@ -176,39 +262,6 @@ class MangaRepository {
 
     private fun parseEHentaiGalleryPages(doc: Document): List<MangaPage> {
         val links = doc.select("#gdt a[href*=/s/]")
-        return links.mapIndexed { index, el ->
-            MangaPage(
-                index = index,
-                pageUrl = el.absUrl("href"),
-                directImageUrl = null
-            )
-        }
-    }
-
-    private fun parseNHentaiList(doc: Document): List<MangaItem> {
-        val cards = doc.select(".gallery")
-        return cards.mapNotNull { card ->
-            val linkEl = card.selectFirst("a.cover") ?: return@mapNotNull null
-            val detailUrl = linkEl.absUrl("href")
-            if (detailUrl.isBlank()) return@mapNotNull null
-
-            val imgEl = card.selectFirst("img")
-            val coverUrl = imgEl?.let {
-                it.absUrl("data-src").ifBlank { it.absUrl("src") }
-            }.orEmpty()
-            val title = card.selectFirst(".caption")?.text().orEmpty().ifBlank { "Tanpa Judul" }
-
-            MangaItem(
-                title = title,
-                coverUrl = coverUrl,
-                detailUrl = detailUrl,
-                category = "nhentai"
-            )
-        }
-    }
-
-    private fun parseNHentaiGalleryPages(doc: Document): List<MangaPage> {
-        val links = doc.select("#thumbnail-container a.gallerythumb")
         return links.mapIndexed { index, el ->
             MangaPage(
                 index = index,
