@@ -6,6 +6,7 @@ import android.net.Uri
 import android.net.VpnService
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -35,6 +36,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -46,6 +48,7 @@ import com.bomore.reader.data.AppPreferences
 import com.bomore.reader.manga.MangaRepository
 import com.bomore.reader.model.AppThemeMode
 import com.bomore.reader.model.BookFormat
+import com.bomore.reader.model.EbookEtalase
 import com.bomore.reader.model.EpubTheme
 import com.bomore.reader.model.LocalBook
 import com.bomore.reader.model.MangaChapter
@@ -56,6 +59,7 @@ import com.bomore.reader.model.MangaSource
 import com.bomore.reader.network.BypassNetworkClient
 import com.bomore.reader.network.BypassVpnService
 import com.bomore.reader.network.DohProvider
+import com.bomore.reader.ui.common.EdgeSwipeBackContainer
 import com.bomore.reader.ui.library.LibraryScreen
 import com.bomore.reader.ui.manga.MangaBrowserScreen
 import com.bomore.reader.ui.manga.MangaChapterListScreen
@@ -123,6 +127,7 @@ private fun BoMoMainApp(
     val sources by prefs.sourcesFlow.collectAsState(initial = AppPreferences.DEFAULT_SOURCES)
     val favorites by prefs.favoritesFlow.collectAsState(initial = emptyList())
     val books by prefs.booksFlow.collectAsState(initial = emptyList())
+    val etalases by prefs.etalasesFlow.collectAsState(initial = emptyList())
     val isDohEnabled by prefs.dohEnabledFlow.collectAsState(initial = true)
     val isDpiBypassEnabled by prefs.dpiBypassFlow.collectAsState(initial = true)
     val dohProvider by prefs.dohProviderFlow.collectAsState(initial = DohProvider.CLOUDFLARE)
@@ -150,6 +155,8 @@ private fun BoMoMainApp(
         var mangaSubScreen by remember { mutableStateOf<MangaSubScreen>(MangaSubScreen.Home) }
         var activeReader by remember { mutableStateOf<ActiveReader?>(null) }
         var resolvingDetail by remember { mutableStateOf(false) }
+        var selectedEtalaseId by remember { mutableStateOf<String?>(null) }
+        var lastExitSwipeTime by remember { mutableLongStateOf(0L) }
 
         // Manga browser state
         var mangaItems by remember { mutableStateOf<List<MangaItem>>(emptyList()) }
@@ -273,11 +280,21 @@ private fun BoMoMainApp(
                 } else {
                     BookFormat.PDF
                 }
+                val assignedEtalaseId = if (
+                    format == BookFormat.EPUB &&
+                    selectedEtalaseId != null &&
+                    selectedEtalaseId != "__UNGROUPED__"
+                ) {
+                    selectedEtalaseId
+                } else {
+                    null
+                }
                 val newBook = LocalBook(
                     id = UUID.randomUUID().toString(),
                     title = name,
                     uriString = uri.toString(),
-                    format = format
+                    format = format,
+                    etalaseId = assignedEtalaseId
                 )
                 scope.launch {
                     val updated = listOf(newBook) + books.filterNot { it.uriString == newBook.uriString }
@@ -287,81 +304,100 @@ private fun BoMoMainApp(
             }
         }
 
-        // Handle back navigation inside readers or sub-screens
-        BackHandler(enabled = activeReader != null || (selectedTab == 0 && mangaSubScreen !is MangaSubScreen.Home)) {
-            if (activeReader != null) {
-                activeReader = null
-            } else {
-                mangaSubScreen = when (mangaSubScreen) {
-                    is MangaSubScreen.Chapters -> MangaSubScreen.Home
-                    else -> MangaSubScreen.Home
+        fun handleBackOrDoubleExit() {
+            when {
+                activeReader != null -> activeReader = null
+                selectedTab == 0 && mangaSubScreen !is MangaSubScreen.Home -> {
+                    mangaSubScreen = MangaSubScreen.Home
+                }
+                selectedTab != 0 -> {
+                    selectedTab = 0
+                }
+                else -> {
+                    val now = System.currentTimeMillis()
+                    if (now - lastExitSwipeTime <= 2000L) {
+                        (context as? Activity)?.finish()
+                    } else {
+                        lastExitSwipeTime = now
+                        Toast.makeText(
+                            context,
+                            "Geser sekali lagi dari sisi layar untuk keluar",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 }
             }
         }
 
-        // Full-screen readers
-        when (val reader = activeReader) {
-            is ActiveReader.Manga -> {
-                MangaReaderScreen(
-                    title = reader.readerTitle,
-                    detailUrl = reader.targetUrl,
-                    preloadedPages = reader.preloadedPages,
-                    initialReadMode = mangaReadMode,
-                    isFavorite = favoriteUrls.contains(reader.item.detailUrl),
-                    onToggleFavorite = { toggleFavorite(reader.item) },
-                    repository = mangaRepo,
-                    onBack = { activeReader = null }
-                )
-                return@MaterialTheme
-            }
-
-            is ActiveReader.Book -> {
-                if (reader.book.format == BookFormat.PDF) {
-                    PdfReaderScreen(
-                        title = reader.book.title,
-                        uriString = reader.book.uriString,
-                        initialPage = reader.book.lastPage,
-                        onPageChanged = { page ->
-                            scope.launch {
-                                val updated = books.map {
-                                    if (it.id == reader.book.id) it.copy(lastPage = page) else it
-                                }
-                                prefs.saveBooks(updated)
-                            }
-                        },
-                        onBack = { activeReader = null }
-                    )
-                } else {
-                    EpubReaderScreen(
-                        title = reader.book.title,
-                        uriString = reader.book.uriString,
-                        initialChapter = reader.book.lastPage,
-                        initialTheme = epubTheme,
-                        initialFontSize = epubFontSize,
-                        onChapterChanged = { ch ->
-                            scope.launch {
-                                val updated = books.map {
-                                    if (it.id == reader.book.id) it.copy(lastPage = ch) else it
-                                }
-                                prefs.saveBooks(updated)
-                            }
-                        },
-                        onThemeChanged = { newTheme ->
-                            scope.launch { prefs.setEpubTheme(newTheme) }
-                        },
-                        onFontSizeChanged = { newSize ->
-                            scope.launch { prefs.setEpubFontSize(newSize) }
-                        },
-                        onBack = { activeReader = null }
-                    )
-                }
-                return@MaterialTheme
-            }
-
-            null -> Unit
+        // Handle system back button as well
+        BackHandler {
+            handleBackOrDoubleExit()
         }
 
-        Scaffold(
+        EdgeSwipeBackContainer(onEdgeSwipeBack = { handleBackOrDoubleExit() }) {
+            // Full-screen readers
+            when (val reader = activeReader) {
+                is ActiveReader.Manga -> {
+                    MangaReaderScreen(
+                        title = reader.readerTitle,
+                        detailUrl = reader.targetUrl,
+                        preloadedPages = reader.preloadedPages,
+                        initialReadMode = mangaReadMode,
+                        isFavorite = favoriteUrls.contains(reader.item.detailUrl),
+                        onToggleFavorite = { toggleFavorite(reader.item) },
+                        repository = mangaRepo,
+                        onBack = { activeReader = null }
+                    )
+                    return@EdgeSwipeBackContainer
+                }
+
+                is ActiveReader.Book -> {
+                    if (reader.book.format == BookFormat.PDF) {
+                        PdfReaderScreen(
+                            title = reader.book.title,
+                            uriString = reader.book.uriString,
+                            initialPage = reader.book.lastPage,
+                            onPageChanged = { page ->
+                                scope.launch {
+                                    val updated = books.map {
+                                        if (it.id == reader.book.id) it.copy(lastPage = page) else it
+                                    }
+                                    prefs.saveBooks(updated)
+                                }
+                            },
+                            onBack = { activeReader = null }
+                        )
+                    } else {
+                        EpubReaderScreen(
+                            title = reader.book.title,
+                            uriString = reader.book.uriString,
+                            initialChapter = reader.book.lastPage,
+                            initialTheme = epubTheme,
+                            initialFontSize = epubFontSize,
+                            onChapterChanged = { ch ->
+                                scope.launch {
+                                    val updated = books.map {
+                                        if (it.id == reader.book.id) it.copy(lastPage = ch) else it
+                                    }
+                                    prefs.saveBooks(updated)
+                                }
+                            },
+                            onThemeChanged = { newTheme ->
+                                scope.launch { prefs.setEpubTheme(newTheme) }
+                            },
+                            onFontSizeChanged = { newSize ->
+                                scope.launch { prefs.setEpubFontSize(newSize) }
+                            },
+                            onBack = { activeReader = null }
+                        )
+                    }
+                    return@EdgeSwipeBackContainer
+                }
+
+                null -> Unit
+            }
+
+            Scaffold(
             bottomBar = {
                 NavigationBar {
                     NavigationBarItem(
@@ -485,7 +521,48 @@ private fun BoMoMainApp(
 
                     1 -> LibraryScreen(
                         books = books,
+                        etalases = etalases,
+                        selectedEtalaseId = selectedEtalaseId,
                         formatFilter = BookFormat.EPUB,
+                        onSelectEtalase = { selectedEtalaseId = it },
+                        onAddEtalase = { name ->
+                            val newEtalase = EbookEtalase(
+                                id = UUID.randomUUID().toString(),
+                                name = name
+                            )
+                            scope.launch {
+                                prefs.saveEtalases(etalases + newEtalase)
+                                selectedEtalaseId = newEtalase.id
+                            }
+                        },
+                        onRenameEtalase = { target, newName ->
+                            scope.launch {
+                                val updated = etalases.map {
+                                    if (it.id == target.id) it.copy(name = newName) else it
+                                }
+                                prefs.saveEtalases(updated)
+                            }
+                        },
+                        onDeleteEtalase = { target ->
+                            scope.launch {
+                                prefs.saveEtalases(etalases.filterNot { it.id == target.id })
+                                val updatedBooks = books.map {
+                                    if (it.etalaseId == target.id) it.copy(etalaseId = null) else it
+                                }
+                                prefs.saveBooks(updatedBooks)
+                                if (selectedEtalaseId == target.id) {
+                                    selectedEtalaseId = null
+                                }
+                            }
+                        },
+                        onMoveBookToEtalase = { targetBook, etalaseId ->
+                            scope.launch {
+                                val updatedBooks = books.map {
+                                    if (it.id == targetBook.id) it.copy(etalaseId = etalaseId) else it
+                                }
+                                prefs.saveBooks(updatedBooks)
+                            }
+                        },
                         onPickFile = { filePickerLauncher.launch(arrayOf("application/epub+zip")) },
                         onOpenBook = { book -> activeReader = ActiveReader.Book(book) },
                         onDeleteBook = { book ->
@@ -534,6 +611,7 @@ private fun BoMoMainApp(
                     }
                 }
             }
+        }
         }
     }
 }

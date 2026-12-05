@@ -1,6 +1,7 @@
 package com.bomore.reader.ui.reader
 
 import android.content.ClipData
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -8,25 +9,33 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
+import android.widget.Toast
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -35,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -55,10 +65,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -70,12 +83,14 @@ fun PdfReaderScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var pageCount by remember { mutableIntStateOf(0) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var pfd by remember { mutableStateOf<ParcelFileDescriptor?>(null) }
     var renderer by remember { mutableStateOf<PdfRenderer?>(null) }
     val renderMutex = remember { Mutex() }
     val bitmapCache = remember { LruCache<Int, Bitmap>(12) }
+    var showShareDialog by remember { mutableStateOf(false) }
 
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialPage.coerceAtLeast(0))
     val currentVisiblePage by remember { derivedStateOf { listState.firstVisibleItemIndex } }
@@ -133,19 +148,7 @@ fun PdfReaderScreen(
                     }
                 },
                 actions = {
-                    IconButton(
-                        onClick = {
-                            val pdfUri = Uri.parse(uriString)
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "application/pdf"
-                                putExtra(Intent.EXTRA_STREAM, pdfUri)
-                                putExtra(Intent.EXTRA_SUBJECT, title)
-                                clipData = ClipData.newUri(context.contentResolver, title, pdfUri)
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            context.startActivity(Intent.createChooser(shareIntent, "Bagikan PDF"))
-                        }
-                    ) {
+                    IconButton(onClick = { showShareDialog = true }) {
                         Icon(Icons.Default.Share, contentDescription = "Bagikan PDF")
                     }
                 }
@@ -198,6 +201,138 @@ fun PdfReaderScreen(
                     }
                 }
             }
+        }
+    }
+
+    if (showShareDialog) {
+        AlertDialog(
+            onDismissRequest = { showShareDialog = false },
+            icon = { Icon(Icons.Default.Share, contentDescription = null) },
+            title = { Text("Bagikan PDF") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                showShareDialog = false
+                                scope.launch { sharePdfToTarget(context, uriString, title, ShareTarget.WHATSAPP) }
+                            }
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Chat, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(12.dp))
+                        Text("Kirim ke WhatsApp", style = MaterialTheme.typography.bodyLarge)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                showShareDialog = false
+                                scope.launch { sharePdfToTarget(context, uriString, title, ShareTarget.EMAIL) }
+                            }
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Email, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(12.dp))
+                        Text("Kirim ke Email", style = MaterialTheme.typography.bodyLarge)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                showShareDialog = false
+                                scope.launch { sharePdfToTarget(context, uriString, title, ShareTarget.OTHER) }
+                            }
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Share, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(12.dp))
+                        Text("Aplikasi Lainnya", style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showShareDialog = false }) {
+                    Text("Batal")
+                }
+            }
+        )
+    }
+}
+
+private enum class ShareTarget {
+    WHATSAPP,
+    EMAIL,
+    OTHER
+}
+
+private suspend fun sharePdfToTarget(
+    context: Context,
+    uriString: String,
+    title: String,
+    target: ShareTarget
+) {
+    val shareUri = withContext(Dispatchers.IO) {
+        runCatching {
+            val sourceUri = Uri.parse(uriString)
+            val sharedDir = File(context.cacheDir, "shared_pdfs").apply { mkdirs() }
+            val safeName = title.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                .let { if (it.endsWith(".pdf", ignoreCase = true)) it else "$it.pdf" }
+            val outFile = File(sharedDir, safeName)
+            context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                outFile.outputStream().use { output -> input.copyTo(output) }
+            } ?: error("Gagal membaca file PDF")
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+        }.getOrNull()
+    }
+
+    if (shareUri == null) {
+        Toast.makeText(context, "Gagal menyiapkan file PDF untuk dibagikan", Toast.LENGTH_SHORT).show()
+        return
+    }
+
+    val baseIntent = Intent(Intent.ACTION_SEND).apply {
+        type = "application/pdf"
+        putExtra(Intent.EXTRA_STREAM, shareUri)
+        putExtra(Intent.EXTRA_SUBJECT, title)
+        clipData = ClipData.newUri(context.contentResolver, title, shareUri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+
+    when (target) {
+        ShareTarget.WHATSAPP -> {
+            val waPackages = listOf("com.whatsapp", "com.whatsapp.w4b")
+            val launched = waPackages.any { pkg ->
+                val waIntent = Intent(baseIntent).setPackage(pkg)
+                runCatching {
+                    context.startActivity(waIntent)
+                    true
+                }.getOrDefault(false)
+            }
+            if (!launched) {
+                Toast.makeText(context, "WhatsApp tidak ditemukan, membuka pilihan aplikasi", Toast.LENGTH_SHORT).show()
+                context.startActivity(Intent.createChooser(baseIntent, "Bagikan PDF"))
+            }
+        }
+
+        ShareTarget.EMAIL -> {
+            val emailIntent = Intent(baseIntent).apply {
+                type = "message/rfc822"
+                putExtra(Intent.EXTRA_TEXT, "Terlampir dokumen PDF: $title")
+            }
+            runCatching {
+                context.startActivity(Intent.createChooser(emailIntent, "Kirim PDF via Email"))
+            }.onFailure {
+                context.startActivity(Intent.createChooser(baseIntent, "Kirim PDF via Email"))
+            }
+        }
+
+        ShareTarget.OTHER -> {
+            context.startActivity(Intent.createChooser(baseIntent, "Bagikan PDF"))
         }
     }
 }

@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.bomore.reader.model.AppThemeMode
+import com.bomore.reader.model.EbookEtalase
 import com.bomore.reader.model.EpubTheme
 import com.bomore.reader.model.LocalBook
 import com.bomore.reader.model.MangaItem
@@ -28,6 +29,7 @@ class AppPreferences(private val context: Context) {
         private val KEY_SOURCES = stringPreferencesKey("manga_sources")
         private val KEY_FAVORITES = stringPreferencesKey("manga_favorites")
         private val KEY_BOOKS = stringPreferencesKey("local_books")
+        private val KEY_ETALASES = stringPreferencesKey("ebook_etalases")
         private val KEY_DOH_ENABLED = booleanPreferencesKey("doh_enabled")
         private val KEY_DPI_BYPASS = booleanPreferencesKey("dpi_bypass")
         private val KEY_DOH_PROVIDER = stringPreferencesKey("doh_provider")
@@ -69,6 +71,11 @@ class AppPreferences(private val context: Context) {
         runCatching { json.decodeFromString<List<LocalBook>>(raw) }.getOrDefault(emptyList())
     }
 
+    val etalasesFlow: Flow<List<EbookEtalase>> = context.dataStore.data.map { prefs ->
+        val raw = prefs[KEY_ETALASES] ?: return@map emptyList()
+        runCatching { json.decodeFromString<List<EbookEtalase>>(raw) }.getOrDefault(emptyList())
+    }
+
     val dohEnabledFlow: Flow<Boolean> = context.dataStore.data.map { it[KEY_DOH_ENABLED] ?: true }
     val dpiBypassFlow: Flow<Boolean> = context.dataStore.data.map { it[KEY_DPI_BYPASS] ?: true }
     val dohProviderFlow: Flow<DohProvider> = context.dataStore.data.map { prefs ->
@@ -103,6 +110,10 @@ class AppPreferences(private val context: Context) {
 
     suspend fun saveBooks(books: List<LocalBook>) {
         context.dataStore.edit { it[KEY_BOOKS] = json.encodeToString(books) }
+    }
+
+    suspend fun saveEtalases(etalases: List<EbookEtalase>) {
+        context.dataStore.edit { it[KEY_ETALASES] = json.encodeToString(etalases) }
     }
 
     suspend fun setDohEnabled(enabled: Boolean) {

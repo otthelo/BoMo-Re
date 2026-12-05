@@ -43,12 +43,20 @@ enum class BookFormat {
 }
 
 @Serializable
+data class EbookEtalase(
+    val id: String,
+    val name: String,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Serializable
 data class LocalBook(
     val id: String,
     val title: String,
     val uriString: String,
     val format: BookFormat,
     val lastPage: Int = 0,
+    val etalaseId: String? = null,
     val addedAt: Long = System.currentTimeMillis()
 )
 
