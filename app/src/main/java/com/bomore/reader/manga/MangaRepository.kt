@@ -35,6 +35,19 @@ class MangaRepository {
         return url
     }
 
+    fun parseMangaListFromHtml(html: String, baseUrl: String): List<MangaItem> {
+        val host = runCatching { URI(baseUrl).host.orEmpty() }.getOrDefault("")
+        val doc = Jsoup.parse(html, baseUrl)
+        return when {
+            host.contains("e-hentai.org") || host.contains("exhentai.org") -> parseEHentaiList(doc)
+            host.contains("mangatown.com") -> parseMangaTownList(doc)
+            host.contains("comix.to") -> parseComixList(doc)
+            host.contains("mangadot.net") -> parseMangaDotList(doc)
+            host.contains("mangafire.to") -> parseMangaFireList(doc)
+            else -> parseGenericList(doc)
+        }
+    }
+
     suspend fun fetchMangaList(rawUrl: String, query: String = "", page: Int = 0): Result<List<MangaItem>> =
         withContext(Dispatchers.IO) {
             runCatching {
@@ -119,22 +132,24 @@ class MangaRepository {
                     }
                 }
                 if (host.contains("comix.to")) {
+                    val titlePath = runCatching { URI(item.detailUrl).path.trimEnd('/') }.getOrDefault("")
                     var chapters = if (doc != null) parseComixChapters(doc) else emptyList()
                     if (chapters.isEmpty()) {
+                        val chapterSelector = if (titlePath.isNotBlank()) {
+                            "a[href^='$titlePath/']"
+                        } else {
+                            "a[href*='chapter']"
+                        }
                         val rendered = WebViewDomFetcher.fetchRenderedHtml(
                             BoMoApp.appContext,
                             item.detailUrl,
-                            "a[href*=/title/]"
+                            chapterSelector
                         )
                         if (!rendered.isNullOrBlank()) {
                             chapters = parseComixDomChapters(Jsoup.parse(rendered, item.detailUrl), item.detailUrl)
                         }
                     }
-                    return@runCatching if (chapters.isNotEmpty()) {
-                        MangaDetail(item = item, chapters = chapters)
-                    } else {
-                        MangaDetail(item = item, directPages = if (doc != null) parseComixReaderPages(doc) else emptyList())
-                    }
+                    return@runCatching MangaDetail(item = item, chapters = chapters)
                 }
                 if (host.contains("mangadot.net")) {
                     var chapters = if (doc != null) parseMangaDotChapters(doc) else emptyList()
@@ -160,17 +175,13 @@ class MangaRepository {
                         val rendered = WebViewDomFetcher.fetchRenderedHtml(
                             BoMoApp.appContext,
                             item.detailUrl,
-                            "a[href*=/read/], [data-lang] a"
+                            "ul.scroll-sm li a[href*='/read/'], .list-body a[href*='/read/'], a[href*='/read/']"
                         )
                         if (!rendered.isNullOrBlank()) {
                             chapters = parseMangaFireChapters(Jsoup.parse(rendered, item.detailUrl))
                         }
                     }
-                    return@runCatching if (chapters.isNotEmpty()) {
-                        MangaDetail(item = item, chapters = chapters)
-                    } else {
-                        MangaDetail(item = item, directPages = if (doc != null) parseGenericReaderPages(doc) else emptyList())
-                    }
+                    return@runCatching MangaDetail(item = item, chapters = chapters)
                 }
 
                 val chapters = if (doc != null) parseGenericChapters(doc) else emptyList()
