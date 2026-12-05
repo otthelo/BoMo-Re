@@ -132,14 +132,29 @@ object BypassNetworkClient {
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
             .addInterceptor { chain ->
-                val req = chain.request().newBuilder()
+                val original = chain.request()
+                val reqBuilder = original.newBuilder()
                     .header(
                         "User-Agent",
                         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36"
                     )
                     .header("Accept-Language", "en-US,en;q=0.9,id;q=0.8")
-                    .build()
-                chain.proceed(req)
+                val host = original.url.host
+                when {
+                    host.contains("mangatown") || host.contains("mfcdn") || host.contains("mangafox") -> {
+                        reqBuilder.header("Referer", "https://www.mangatown.com/")
+                    }
+                    host.contains("mangafire") -> {
+                        reqBuilder.header("Referer", "https://mangafire.to/")
+                    }
+                    host.contains("comix.to") -> {
+                        reqBuilder.header("Referer", "https://comix.to/")
+                    }
+                    host.contains("mangadot.net") -> {
+                        reqBuilder.header("Referer", "https://mangadot.net/")
+                    }
+                }
+                chain.proceed(reqBuilder.build())
             }
             .build()
     }

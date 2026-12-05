@@ -21,7 +21,8 @@ data class MangaItem(
 data class MangaChapter(
     val index: Int,
     val title: String,
-    val url: String
+    val url: String,
+    val language: String = ""
 )
 
 data class MangaDetail(
