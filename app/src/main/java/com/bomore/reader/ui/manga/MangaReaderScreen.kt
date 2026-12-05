@@ -2,9 +2,11 @@ package com.bomore.reader.ui.manga
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.rememberTransformableState
-import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,6 +38,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,12 +47,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.bomore.reader.manga.MangaRepository
 import com.bomore.reader.model.MangaPage
 import com.bomore.reader.model.MangaReadMode
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -69,6 +74,9 @@ fun MangaReaderScreen(
     var verticalMode by remember { mutableStateOf(initialReadMode == MangaReadMode.VERTICAL) }
     var showHud by remember { mutableStateOf(true) }
     val resolvedUrls = remember { mutableStateMapOf<Int, String>() }
+    val scope = rememberCoroutineScope()
+    val pagerState = rememberPagerState(pageCount = { pages.size })
+    var containerWidthPx by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(detailUrl, preloadedPages) {
         if (preloadedPages != null) {
@@ -103,6 +111,7 @@ fun MangaReaderScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .onSizeChanged { containerWidthPx = it.width.toFloat() }
     ) {
         when {
             isLoading -> {
@@ -156,13 +165,31 @@ fun MangaReaderScreen(
             }
 
             else -> {
-                val pagerState = rememberPagerState(pageCount = { pages.size })
                 HorizontalPager(
                     state = pagerState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(Unit) {
-                            detectTapGestures(onTap = { showHud = !showHud })
+                        .pointerInput(pages.size, containerWidthPx) {
+                            detectTapGestures(
+                                onTap = { offset ->
+                                    val w = containerWidthPx
+                                    if (w > 0f && offset.x < w * 0.30f) {
+                                        if (pagerState.currentPage > 0) {
+                                            scope.launch {
+                                                pagerState.animateScrollToPage(pagerState.currentPage - 1)
+                                            }
+                                        }
+                                    } else if (w > 0f && offset.x > w * 0.70f) {
+                                        if (pagerState.currentPage < pages.size - 1) {
+                                            scope.launch {
+                                                pagerState.animateScrollToPage(pagerState.currentPage + 1)
+                                            }
+                                        }
+                                    } else {
+                                        showHud = !showHud
+                                    }
+                                }
+                            )
                         }
                 ) { idx ->
                     val page = pages[idx]
@@ -233,8 +260,13 @@ fun MangaReaderScreen(
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 16.dp)
             ) {
+                val statusText = if (verticalMode) {
+                    "${pages.size} Halaman • Scroll Vertikal"
+                } else {
+                    "Hal ${pagerState.currentPage + 1} / ${pages.size} • Geser / Tap Kiri-Kanan"
+                }
                 Text(
-                    text = "${pages.size} Halaman • ${if (verticalMode) "Scroll Vertikal" else "Geser Horizontal"}",
+                    text = statusText,
                     color = Color.White,
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
@@ -282,14 +314,27 @@ private fun ZoomableBox(
 ) {
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
-    val state = rememberTransformableState { zoomChange, panChange, _ ->
-        scale = (scale * zoomChange).coerceIn(1f, 4f)
-        offset = if (scale > 1f) offset + panChange else Offset.Zero
-    }
 
     Box(
         modifier = modifier
-            .transformable(state = state)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    do {
+                        val event = awaitPointerEvent()
+                        val pointerCount = event.changes.count { it.pressed }
+                        // Only intercept pinch-zoom (2+ fingers) or pan when already zoomed in,
+                        // leaving single-finger horizontal swipes free for HorizontalPager.
+                        if (pointerCount >= 2 || scale > 1.01f) {
+                            val zoomChange = event.calculateZoom()
+                            val panChange = event.calculatePan()
+                            scale = (scale * zoomChange).coerceIn(1f, 4f)
+                            offset = if (scale > 1.01f) offset + panChange else Offset.Zero
+                            event.changes.forEach { it.consume() }
+                        }
+                    } while (event.changes.any { it.pressed })
+                }
+            }
             .graphicsLayer(
                 scaleX = scale,
                 scaleY = scale,
