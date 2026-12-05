@@ -60,12 +60,14 @@ import com.bomore.reader.network.BypassNetworkClient
 import com.bomore.reader.network.BypassVpnService
 import com.bomore.reader.network.DohProvider
 import com.bomore.reader.ui.common.EdgeSwipeBackContainer
+import com.bomore.reader.ui.library.FILTER_UNGROUPED
 import com.bomore.reader.ui.library.LibraryScreen
 import com.bomore.reader.ui.manga.MangaBrowserScreen
 import com.bomore.reader.ui.manga.MangaChapterListScreen
 import com.bomore.reader.ui.manga.MangaFavoritesScreen
 import com.bomore.reader.ui.manga.MangaHomeScreen
 import com.bomore.reader.ui.manga.MangaReaderScreen
+import com.bomore.reader.ui.reader.CoverExtractor
 import com.bomore.reader.ui.reader.EpubReaderScreen
 import com.bomore.reader.ui.reader.PdfReaderScreen
 import com.bomore.reader.ui.settings.BypassSettingsScreen
@@ -263,44 +265,74 @@ private fun BoMoMainApp(
             }
         }
 
-        val filePickerLauncher = rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.OpenDocument()
-        ) { uri ->
-            if (uri != null) {
-                runCatching {
-                    context.contentResolver.takePersistableUriPermission(
-                        uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    )
-                }
-                val mime = context.contentResolver.getType(uri).orEmpty()
-                val name = queryFileName(context, uri)
-                val format = if (mime.contains("epub") || name.endsWith(".epub", true)) {
-                    BookFormat.EPUB
-                } else {
-                    BookFormat.PDF
-                }
+        val multiFilePickerLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenMultipleDocuments()
+        ) { uris ->
+            if (uris.isNotEmpty()) {
                 val assignedEtalaseId = if (
-                    format == BookFormat.EPUB &&
+                    selectedTab == 1 &&
                     selectedEtalaseId != null &&
-                    selectedEtalaseId != "__UNGROUPED__"
+                    selectedEtalaseId != FILTER_UNGROUPED
                 ) {
                     selectedEtalaseId
                 } else {
                     null
                 }
-                val newBook = LocalBook(
-                    id = UUID.randomUUID().toString(),
-                    title = name,
-                    uriString = uri.toString(),
-                    format = format,
-                    etalaseId = assignedEtalaseId
-                )
-                scope.launch {
-                    val updated = listOf(newBook) + books.filterNot { it.uriString == newBook.uriString }
-                    prefs.saveBooks(updated)
+
+                val addedBooks = uris.mapIndexed { idx, uri ->
+                    runCatching {
+                        context.contentResolver.takePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    }
+                    val mime = context.contentResolver.getType(uri).orEmpty()
+                    val name = queryFileName(context, uri)
+                    val format = if (mime.contains("epub") || name.endsWith(".epub", true)) {
+                        BookFormat.EPUB
+                    } else {
+                        BookFormat.PDF
+                    }
+                    LocalBook(
+                        id = UUID.randomUUID().toString(),
+                        title = name,
+                        uriString = uri.toString(),
+                        format = format,
+                        etalaseId = assignedEtalaseId,
+                        addedAt = System.currentTimeMillis() + idx
+                    )
                 }
-                activeReader = ActiveReader.Book(newBook)
+
+                scope.launch {
+                    val newUris = addedBooks.map { it.uriString }.toSet()
+                    val updated = books.filterNot { it.uriString in newUris } + addedBooks
+                    prefs.saveBooks(updated)
+
+                    // Extract covers in background for Volume 1 banner & list thumbnails
+                    addedBooks.forEach { book ->
+                        launch {
+                            val cover = CoverExtractor.extractCover(
+                                context = context,
+                                uriString = book.uriString,
+                                bookId = book.id,
+                                format = book.format
+                            )
+                            if (cover != null) {
+                                prefs.updateBookCover(book.id, cover)
+                            }
+                        }
+                    }
+                }
+
+                if (addedBooks.size == 1) {
+                    activeReader = ActiveReader.Book(addedBooks.first())
+                } else {
+                    Toast.makeText(
+                        context,
+                        "${addedBooks.size} file berhasil ditambahkan",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
             }
         }
 
@@ -309,6 +341,9 @@ private fun BoMoMainApp(
                 activeReader != null -> activeReader = null
                 selectedTab == 0 && mangaSubScreen !is MangaSubScreen.Home -> {
                     mangaSubScreen = MangaSubScreen.Home
+                }
+                selectedTab == 1 && selectedEtalaseId != null -> {
+                    selectedEtalaseId = null
                 }
                 selectedTab != 0 -> {
                     selectedTab = 0
@@ -357,12 +392,10 @@ private fun BoMoMainApp(
                             title = reader.book.title,
                             uriString = reader.book.uriString,
                             initialPage = reader.book.lastPage,
-                            onPageChanged = { page ->
+                            initialScrollOffset = reader.book.lastScrollY,
+                            onProgressChanged = { page, scrollOffset ->
                                 scope.launch {
-                                    val updated = books.map {
-                                        if (it.id == reader.book.id) it.copy(lastPage = page) else it
-                                    }
-                                    prefs.saveBooks(updated)
+                                    prefs.updateBookProgress(reader.book.id, page, scrollOffset)
                                 }
                             },
                             onBack = { activeReader = null }
@@ -372,14 +405,12 @@ private fun BoMoMainApp(
                             title = reader.book.title,
                             uriString = reader.book.uriString,
                             initialChapter = reader.book.lastPage,
+                            initialScrollY = reader.book.lastScrollY,
                             initialTheme = epubTheme,
                             initialFontSize = epubFontSize,
-                            onChapterChanged = { ch ->
+                            onProgressChanged = { ch, scrollY ->
                                 scope.launch {
-                                    val updated = books.map {
-                                        if (it.id == reader.book.id) it.copy(lastPage = ch) else it
-                                    }
-                                    prefs.saveBooks(updated)
+                                    prefs.updateBookProgress(reader.book.id, ch, scrollY)
                                 }
                             },
                             onThemeChanged = { newTheme ->
@@ -520,7 +551,7 @@ private fun BoMoMainApp(
                         books = books,
                         etalases = etalases,
                         selectedEtalaseId = selectedEtalaseId,
-                        formatFilter = BookFormat.EPUB,
+                        isEbookHub = true,
                         onSelectEtalase = { selectedEtalaseId = it },
                         onAddEtalase = { name ->
                             val newEtalase = EbookEtalase(
@@ -560,7 +591,11 @@ private fun BoMoMainApp(
                                 prefs.saveBooks(updatedBooks)
                             }
                         },
-                        onPickFile = { filePickerLauncher.launch(arrayOf("application/epub+zip")) },
+                        onPickFiles = {
+                            multiFilePickerLauncher.launch(
+                                arrayOf("application/epub+zip", "application/pdf")
+                            )
+                        },
                         onOpenBook = { book -> activeReader = ActiveReader.Book(book) },
                         onDeleteBook = { book ->
                             scope.launch { prefs.saveBooks(books.filterNot { it.id == book.id }) }
@@ -569,8 +604,8 @@ private fun BoMoMainApp(
 
                     2 -> LibraryScreen(
                         books = books,
-                        formatFilter = BookFormat.PDF,
-                        onPickFile = { filePickerLauncher.launch(arrayOf("application/pdf")) },
+                        isEbookHub = false,
+                        onPickFiles = { multiFilePickerLauncher.launch(arrayOf("application/pdf")) },
                         onOpenBook = { book -> activeReader = ActiveReader.Book(book) },
                         onDeleteBook = { book ->
                             scope.launch { prefs.saveBooks(books.filterNot { it.id == book.id }) }

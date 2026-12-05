@@ -1,6 +1,7 @@
 package com.bomore.reader.ui.reader
 
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -46,9 +48,10 @@ fun EpubReaderScreen(
     title: String,
     uriString: String,
     initialChapter: Int,
+    initialScrollY: Int,
     initialTheme: EpubTheme,
     initialFontSize: Int,
-    onChapterChanged: (Int) -> Unit,
+    onProgressChanged: (chapter: Int, scrollY: Int) -> Unit,
     onThemeChanged: (EpubTheme) -> Unit,
     onFontSizeChanged: (Int) -> Unit,
     onBack: () -> Unit
@@ -57,6 +60,8 @@ fun EpubReaderScreen(
     var book by remember { mutableStateOf<EpubBook?>(null) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var chapterIndex by remember { mutableIntStateOf(initialChapter.coerceAtLeast(0)) }
+    var pendingRestoreScrollY by remember { mutableIntStateOf(initialScrollY.coerceAtLeast(0)) }
+    var latestScrollY by remember { mutableIntStateOf(initialScrollY.coerceAtLeast(0)) }
     var fontSizePx by remember { mutableIntStateOf(initialFontSize) }
     var theme by remember { mutableStateOf(initialTheme) }
 
@@ -75,7 +80,15 @@ fun EpubReaderScreen(
 
     LaunchedEffect(chapterIndex) {
         if (book != null) {
-            onChapterChanged(chapterIndex)
+            onProgressChanged(chapterIndex, latestScrollY)
+        }
+    }
+
+    DisposableEffect(uriString) {
+        onDispose {
+            if (book != null) {
+                onProgressChanged(chapterIndex, latestScrollY)
+            }
         }
     }
 
@@ -137,22 +150,34 @@ fun EpubReaderScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         TextButton(
-                            onClick = { if (chapterIndex > 0) chapterIndex-- },
+                            onClick = {
+                                if (chapterIndex > 0) {
+                                    pendingRestoreScrollY = 0
+                                    latestScrollY = 0
+                                    chapterIndex--
+                                }
+                            },
                             enabled = chapterIndex > 0
                         ) {
                             Icon(Icons.Default.ArrowBack, contentDescription = null)
                             Spacer(Modifier.width(4.dp))
-                            Text("Bab Sebelumnya")
+                            Text("Back")
                         }
                         Text(
                             text = "${fontSizePx}px • ${theme.label}",
                             style = MaterialTheme.typography.labelMedium
                         )
                         TextButton(
-                            onClick = { if (chapterIndex < total - 1) chapterIndex++ },
+                            onClick = {
+                                if (chapterIndex < total - 1) {
+                                    pendingRestoreScrollY = 0
+                                    latestScrollY = 0
+                                    chapterIndex++
+                                }
+                            },
                             enabled = chapterIndex < total - 1
                         ) {
-                            Text("Bab Berikutnya")
+                            Text("Next")
                             Spacer(Modifier.width(4.dp))
                             Icon(Icons.Default.ArrowForward, contentDescription = null)
                         }
@@ -228,6 +253,23 @@ fun EpubReaderScreen(
                                 settings.allowFileAccess = true
                                 settings.allowContentAccess = true
                                 settings.loadsImagesAutomatically = true
+                                webViewClient = object : WebViewClient() {
+                                    override fun onPageFinished(view: WebView?, url: String?) {
+                                        super.onPageFinished(view, url)
+                                        val targetY = pendingRestoreScrollY
+                                        if (targetY > 0) {
+                                            view?.postDelayed({
+                                                view.scrollTo(0, targetY)
+                                            }, 120)
+                                        } else {
+                                            view?.scrollTo(0, 0)
+                                        }
+                                    }
+                                }
+                                setOnScrollChangeListener { _, _, scrollY, _, _ ->
+                                    latestScrollY = scrollY
+                                    onProgressChanged(chapterIndex, scrollY)
+                                }
                             }
                         },
                         update = { webView ->

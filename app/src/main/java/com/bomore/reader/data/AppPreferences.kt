@@ -98,6 +98,28 @@ class AppPreferences(private val context: Context) {
         context.dataStore.edit { it[KEY_BOOKS] = json.encodeToString(books) }
     }
 
+    suspend fun updateBookProgress(bookId: String, lastPage: Int, lastScrollY: Int) {
+        context.dataStore.edit { prefs ->
+            val raw = prefs[KEY_BOOKS] ?: return@edit
+            val list = runCatching { json.decodeFromString<List<LocalBook>>(raw) }.getOrNull() ?: return@edit
+            val updated = list.map {
+                if (it.id == bookId) it.copy(lastPage = lastPage, lastScrollY = lastScrollY) else it
+            }
+            prefs[KEY_BOOKS] = json.encodeToString(updated)
+        }
+    }
+
+    suspend fun updateBookCover(bookId: String, coverPath: String) {
+        context.dataStore.edit { prefs ->
+            val raw = prefs[KEY_BOOKS] ?: return@edit
+            val list = runCatching { json.decodeFromString<List<LocalBook>>(raw) }.getOrNull() ?: return@edit
+            val updated = list.map {
+                if (it.id == bookId) it.copy(coverPath = coverPath) else it
+            }
+            prefs[KEY_BOOKS] = json.encodeToString(updated)
+        }
+    }
+
     suspend fun saveEtalases(etalases: List<EbookEtalase>) {
         context.dataStore.edit { it[KEY_ETALASES] = json.encodeToString(etalases) }
     }

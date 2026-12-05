@@ -32,6 +32,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Share
@@ -79,7 +80,8 @@ fun PdfReaderScreen(
     title: String,
     uriString: String,
     initialPage: Int,
-    onPageChanged: (Int) -> Unit,
+    initialScrollOffset: Int = 0,
+    onProgressChanged: (page: Int, scrollOffset: Int) -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -92,12 +94,16 @@ fun PdfReaderScreen(
     val bitmapCache = remember { LruCache<Int, Bitmap>(12) }
     var showShareDialog by remember { mutableStateOf(false) }
 
-    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialPage.coerceAtLeast(0))
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = initialPage.coerceAtLeast(0),
+        initialFirstVisibleItemScrollOffset = initialScrollOffset.coerceAtLeast(0)
+    )
     val currentVisiblePage by remember { derivedStateOf { listState.firstVisibleItemIndex } }
+    val currentScrollOffset by remember { derivedStateOf { listState.firstVisibleItemScrollOffset } }
 
-    LaunchedEffect(currentVisiblePage) {
+    LaunchedEffect(currentVisiblePage, currentScrollOffset) {
         if (pageCount > 0) {
-            onPageChanged(currentVisiblePage)
+            onProgressChanged(currentVisiblePage, currentScrollOffset)
         }
     }
 
@@ -153,6 +159,48 @@ fun PdfReaderScreen(
                     }
                 }
             )
+        },
+        bottomBar = {
+            if (pageCount > 0) {
+                Surface(tonalElevation = 3.dp) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            onClick = {
+                                if (currentVisiblePage > 0) {
+                                    scope.launch { listState.animateScrollToItem(currentVisiblePage - 1) }
+                                }
+                            },
+                            enabled = currentVisiblePage > 0
+                        ) {
+                            Icon(Icons.Default.ArrowBack, contentDescription = null)
+                            Spacer(Modifier.width(4.dp))
+                            Text("Back")
+                        }
+                        Text(
+                            text = "Hal ${currentVisiblePage + 1} / $pageCount",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                        TextButton(
+                            onClick = {
+                                if (currentVisiblePage < pageCount - 1) {
+                                    scope.launch { listState.animateScrollToItem(currentVisiblePage + 1) }
+                                }
+                            },
+                            enabled = currentVisiblePage < pageCount - 1
+                        ) {
+                            Text("Next")
+                            Spacer(Modifier.width(4.dp))
+                            Icon(Icons.Default.ArrowForward, contentDescription = null)
+                        }
+                    }
+                }
+            }
         }
     ) { padding ->
         Box(

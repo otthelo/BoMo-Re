@@ -56,7 +56,9 @@ data class LocalBook(
     val uriString: String,
     val format: BookFormat,
     val lastPage: Int = 0,
+    val lastScrollY: Int = 0,
     val etalaseId: String? = null,
+    val coverPath: String? = null,
     val addedAt: Long = System.currentTimeMillis()
 )
 
