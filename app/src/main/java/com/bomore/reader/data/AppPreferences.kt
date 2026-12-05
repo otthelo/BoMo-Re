@@ -38,27 +38,13 @@ class AppPreferences(private val context: Context) {
         private val KEY_EPUB_THEME = stringPreferencesKey("epub_theme")
         private val KEY_EPUB_FONT_SIZE = intPreferencesKey("epub_font_size")
 
-        val DEFAULT_SOURCES = listOf(
-            MangaSource(
-                id = "ehentai",
-                name = "E-Hentai",
-                url = "https://e-hentai.org/",
-                logoUrl = "https://e-hentai.org/favicon.ico"
-            ),
-            MangaSource(
-                id = "nhentai",
-                name = "nhentai",
-                url = "https://nhentai.net/",
-                logoUrl = "https://nhentai.net/favicon.ico"
-            )
-        )
+        val DEFAULT_SOURCES = emptyList<MangaSource>()
     }
 
     val sourcesFlow: Flow<List<MangaSource>> = context.dataStore.data.map { prefs ->
         val raw = prefs[KEY_SOURCES] ?: return@map DEFAULT_SOURCES
         runCatching { json.decodeFromString<List<MangaSource>>(raw) }
             .getOrDefault(DEFAULT_SOURCES)
-            .ifEmpty { DEFAULT_SOURCES }
     }
 
     val favoritesFlow: Flow<List<MangaItem>> = context.dataStore.data.map { prefs ->

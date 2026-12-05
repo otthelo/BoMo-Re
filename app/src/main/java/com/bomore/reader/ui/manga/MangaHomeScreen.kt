@@ -175,8 +175,22 @@ fun MangaHomeScreen(
 
         // 2-column grid of source logo cards
         if (filteredSources.isEmpty()) {
-            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text("Sumber manga tidak ditemukan.")
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (sources.isEmpty()) {
+                        "Belum ada sumber manga. Tekan \"Tambahkan Sumber\" untuk memasukkan link website manga."
+                    } else {
+                        "Sumber manga tidak ditemukan."
+                    },
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         } else {
             LazyVerticalGrid(
@@ -190,11 +204,7 @@ fun MangaHomeScreen(
                     SourceLogoCard(
                         source = source,
                         onClick = { onSelectSource(source) },
-                        onLongClick = {
-                            if (sources.size > 1) {
-                                sourceToDelete = source
-                            }
-                        }
+                        onLongClick = { sourceToDelete = source }
                     )
                 }
             }
@@ -326,7 +336,7 @@ private fun AddMangaSourceDialog(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text("Nama Sumber") },
-                    placeholder = { Text("Misal: nhentai / E-Hentai") },
+                    placeholder = { Text("Misal: Manga Reader") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -334,7 +344,7 @@ private fun AddMangaSourceDialog(
                     value = url,
                     onValueChange = { url = it },
                     label = { Text("Link Website Manga") },
-                    placeholder = { Text("https://nhentai.net/") },
+                    placeholder = { Text("https://contoh-situs-manga.com/") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )

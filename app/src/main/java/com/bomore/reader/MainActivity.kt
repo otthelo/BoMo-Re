@@ -461,10 +461,7 @@ private fun BoMoMainApp(
                             },
                             onRemoveSource = { source ->
                                 scope.launch {
-                                    val updated = sources.filterNot { it.id == source.id }
-                                    if (updated.isNotEmpty()) {
-                                        prefs.saveSources(updated)
-                                    }
+                                    prefs.saveSources(sources.filterNot { it.id == source.id })
                                 }
                             },
                             onOpenFavorites = { mangaSubScreen = MangaSubScreen.Favorites },

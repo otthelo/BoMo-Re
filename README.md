@@ -12,8 +12,7 @@ Aplikasi Android berbasis **Kotlin + Jetpack Compose** untuk membaca **Manga Onl
   - **SNI / DPI Fragmentation** (`DpiBypassSocketFactory`) untuk memecah paket awal TLS `ClientHello`.
   - **Auto-VPN Lokal (`VpnService`)**: Tunnel DNS lokal (`10.10.0.1`) yang bisa diaktifkan/matikan dengan satu ketukan.
 - **Manajemen Sumber Manga**:
-  - Tampilan awal berupa **Grid Logo Sumber** lengkap dengan kolom pencarian sumber dan tombol **Tambahkan Sumber**.
-  - Sumber bawaan: **E-Hentai** (`https://e-hentai.org/`) dan **nhentai** (`https://nhentai.net/` via REST API v2), serta mendukung penambahan link situs manga lainnya.
+  - Tampilan awal berupa **Grid Logo Sumber** lengkap dengan kolom pencarian sumber dan tombol **Tambahkan Sumber** untuk memasukkan link website manga pilihan Anda.
 - **Grid Sampul, Daftar Episode, & Favorite**:
   - Menampilkan daftar manga dalam bentuk kotak-kotak sampul, lengkap dengan pencarian dan paginasi.
   - Otomatis menampilkan **Daftar Episode / Chapter** terlebih dahulu jika manga memiliki beberapa episode.
@@ -57,7 +56,7 @@ Aplikasi Android berbasis **Kotlin + Jetpack Compose** untuk membaca **Manga Onl
 
 ## Struktur Proyek
 - `app/src/main/java/com/bomore/reader/network/` — `BypassNetworkClient`, `DpiBypassSocketFactory`, `BypassVpnService`
-- `app/src/main/java/com/bomore/reader/manga/` — `MangaRepository` (E-Hentai, nhentai API v2, & parser generik)
+- `app/src/main/java/com/bomore/reader/manga/` — `MangaRepository` (parser daftar manga, episode/chapter, & halaman gambar)
 - `app/src/main/java/com/bomore/reader/ui/manga/` — `MangaHomeScreen`, `MangaBrowserScreen`, `MangaChapterListScreen`, `MangaFavoritesScreen`, `MangaReaderScreen`
 - `app/src/main/java/com/bomore/reader/ui/library/` — `LibraryScreen` (Ebook + Etalase & PDF)
 - `app/src/main/java/com/bomore/reader/ui/reader/` — `PdfReaderScreen`, `EpubParser`, `EpubReaderScreen`
