@@ -25,6 +25,7 @@ object WebViewDomFetcher {
         context: Context,
         url: String,
         waitForSelector: String? = null,
+        minMatches: Int = 1,
         timeoutMs: Long = 12000L
     ): String? = withContext(Dispatchers.Main) {
         withTimeoutOrNull(timeoutMs) {
@@ -54,12 +55,13 @@ object WebViewDomFetcher {
                 }
 
                 // Poll for SPA hydration / XHR chapter or image rendering
-                val maxAttempts = 16
+                val maxAttempts = 18
                 for (attempt in 0 until maxAttempts) {
                     if (!waitForSelector.isNullOrBlank()) {
+                        val escaped = waitForSelector.replace("'", "\\'")
                         val hasTarget = evalJs(
                             webView,
-                            "Boolean(document.querySelector('${waitForSelector.replace("'", "\\'")}'))"
+                            "document.querySelectorAll('$escaped').length >= $minMatches"
                         )
                         if (hasTarget == "true") break
                     } else if (attempt >= 4) {

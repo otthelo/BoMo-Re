@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -50,7 +51,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
 import com.bomore.reader.manga.MangaRepository
 import com.bomore.reader.model.MangaPage
 import com.bomore.reader.model.MangaReadMode
@@ -292,16 +293,36 @@ private fun MangaPageView(
 
     if (resolvedUrl == null) {
         Box(
-            modifier = modifier.padding(vertical = 48.dp),
+            modifier = modifier.heightIn(min = 240.dp).padding(vertical = 48.dp),
             contentAlignment = Alignment.Center
         ) {
             CircularProgressIndicator(color = Color.White)
         }
     } else {
-        AsyncImage(
+        SubcomposeAsyncImage(
             model = resolvedUrl,
             contentDescription = "Halaman ${page.index + 1}",
             contentScale = contentScale,
+            loading = {
+                Box(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = Color.White)
+                }
+            },
+            error = {
+                Box(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp).padding(16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Gagal memuat halaman ${page.index + 1}",
+                        color = Color.White.copy(alpha = 0.7f),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            },
             modifier = modifier
         )
     }

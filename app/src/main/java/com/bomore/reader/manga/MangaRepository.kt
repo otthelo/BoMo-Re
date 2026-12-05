@@ -79,12 +79,12 @@ class MangaRepository {
 
                 if (result.isEmpty()) {
                     val waitSel = when {
-                        host.contains("mangafire.to") -> ".unit img, a[href*=/manga/] img"
+                        host.contains("mangafire.to") -> ".unit img, a[href*=/title/] img, a[href*=/manga/] img"
                         host.contains("comix.to") -> "a[href*=/title/] img"
                         host.contains("mangadot.net") -> "a[href*=/manga/] img"
                         else -> "a img"
                     }
-                    val rendered = WebViewDomFetcher.fetchRenderedHtml(BoMoApp.appContext, targetUrl, waitSel)
+                    val rendered = WebViewDomFetcher.fetchRenderedHtml(BoMoApp.appContext, targetUrl, waitSel, minMatches = 3)
                     if (!rendered.isNullOrBlank()) {
                         val renderedDoc = Jsoup.parse(rendered, targetUrl)
                         result = when {
@@ -175,7 +175,8 @@ class MangaRepository {
                         val rendered = WebViewDomFetcher.fetchRenderedHtml(
                             BoMoApp.appContext,
                             item.detailUrl,
-                            "ul.scroll-sm li a[href*='/read/'], .list-body a[href*='/read/'], a[href*='/read/']"
+                            "a[href*='/chapter/'], a[href*='/read/'], [data-lang] a",
+                            minMatches = 1
                         )
                         if (!rendered.isNullOrBlank()) {
                             chapters = parseMangaFireChapters(Jsoup.parse(rendered, item.detailUrl))
@@ -213,17 +214,29 @@ class MangaRepository {
                     emptyList()
                 }
 
-                if (pages.isEmpty() && !host.contains("e-hentai.org") && !host.contains("exhentai.org")) {
+                val isSpaSite = host.contains("comix.to") || host.contains("mangafire.to") || host.contains("mangadot.net")
+                if ((pages.isEmpty() || (isSpaSite && pages.size < 5)) &&
+                    !host.contains("e-hentai.org") && !host.contains("exhentai.org")
+                ) {
+                    val waitSelector = if (isSpaSite) {
+                        "main img, .reader img, #viewer img, img"
+                    } else {
+                        "img"
+                    }
                     val rendered = WebViewDomFetcher.fetchRenderedHtml(
                         BoMoApp.appContext,
                         detailUrl,
-                        "img"
+                        waitSelector,
+                        minMatches = if (isSpaSite) 5 else 2
                     )
                     if (!rendered.isNullOrBlank()) {
                         val renderedDoc = Jsoup.parse(rendered, detailUrl)
-                        pages = when {
+                        val renderedPages = when {
                             host.contains("comix.to") -> parseComixReaderPages(renderedDoc)
                             else -> parseGenericReaderPages(renderedDoc)
+                        }
+                        if (renderedPages.size > pages.size) {
+                            pages = renderedPages
                         }
                     }
                 }
@@ -756,9 +769,13 @@ class MangaRepository {
         when (node) {
             is String -> {
                 val lower = node.lowercase()
-                if ((lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp")) &&
-                    !lower.contains("avatar") && !lower.contains("cover") && !lower.contains("thumb")
-                ) {
+                val isImage = lower.endsWith(".jpg") || lower.endsWith(".jpeg") ||
+                    lower.endsWith(".png") || lower.endsWith(".webp")
+                val isUiAsset = lower.contains("avatar") || lower.contains("cover") ||
+                    lower.contains("thumb") || lower.contains("icon") ||
+                    lower.contains("logo") || lower.contains("banner") ||
+                    lower.contains("favicon")
+                if (isImage && !isUiAsset) {
                     val full = when {
                         node.startsWith("http") -> node
                         node.startsWith("/") -> "$origin$node"
@@ -847,11 +864,11 @@ class MangaRepository {
             if (items.isNotEmpty()) return items
         }
 
-        // Fallback: direct /manga/ links
+        // Fallback: direct /title/ or /manga/ links
         val seen = HashSet<String>()
-        for (a in doc.select("a[href*=/manga/]")) {
+        for (a in doc.select("a[href*=/title/], a[href*=/manga/]")) {
             val href = a.absUrl("href")
-            if (href.isBlank() || !seen.add(href)) continue
+            if (href.isBlank() || href.contains("/chapter/") || !seen.add(href)) continue
             val img = a.selectFirst("img") ?: a.parent()?.selectFirst("img") ?: continue
             val cover = img.absUrl("data-src").ifBlank { img.absUrl("src") }
             if (cover.isBlank()) continue
@@ -915,13 +932,25 @@ class MangaRepository {
     }
 
     private fun parseGenericReaderPages(doc: Document): List<MangaPage> {
-        // First look for direct manga page images
-        val images = doc.select("img")
+        val scopedImgs = doc.select("#viewer img, .reader img, .page-img img, .chapter-content img, main img")
+        val targetImgs = if (scopedImgs.isNotEmpty()) scopedImgs else doc.select("img")
+
+        val images = targetImgs
             .mapNotNull { img ->
                 val src = img.absUrl("data-src")
                     .ifBlank { img.absUrl("data-lazy-src") }
                     .ifBlank { img.absUrl("src") }
-                src.takeIf { it.isNotBlank() && !it.contains("logo", true) && !it.contains("avatar", true) }
+                val lower = src.lowercase()
+                val excluded = lower.isBlank() ||
+                    lower.startsWith("data:") ||
+                    lower.endsWith(".svg") ||
+                    lower.endsWith(".gif") ||
+                    lower.contains("logo") ||
+                    lower.contains("avatar") ||
+                    lower.contains("icon") ||
+                    lower.contains("favicon") ||
+                    lower.contains("badge")
+                if (excluded) null else src
             }
             .distinct()
 
