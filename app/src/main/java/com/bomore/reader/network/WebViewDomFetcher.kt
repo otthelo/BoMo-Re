@@ -2,6 +2,8 @@ package com.bomore.reader.network
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.webkit.CookieManager
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import kotlinx.coroutines.Dispatchers
@@ -23,15 +25,20 @@ object WebViewDomFetcher {
         context: Context,
         url: String,
         waitForSelector: String? = null,
-        timeoutMs: Long = 8000L
+        timeoutMs: Long = 12000L
     ): String? = withContext(Dispatchers.Main) {
         withTimeoutOrNull(timeoutMs) {
             val webView = WebView(context).apply {
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
-                settings.loadsImagesAutomatically = false
+                settings.loadsImagesAutomatically = true
+                settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                 settings.userAgentString =
                     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36"
+            }
+            runCatching {
+                CookieManager.getInstance().setAcceptCookie(true)
+                CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
             }
 
             try {
@@ -45,8 +52,8 @@ object WebViewDomFetcher {
                     cont.invokeOnCancellation { webView.stopLoading() }
                 }
 
-                // Poll briefly for SPA hydration / XHR chapter or image rendering
-                val maxAttempts = 12
+                // Poll for SPA hydration / XHR chapter or image rendering
+                val maxAttempts = 16
                 for (attempt in 0 until maxAttempts) {
                     if (!waitForSelector.isNullOrBlank()) {
                         val hasTarget = evalJs(
@@ -54,7 +61,7 @@ object WebViewDomFetcher {
                             "Boolean(document.querySelector('${waitForSelector.replace("'", "\\'")}'))"
                         )
                         if (hasTarget == "true") break
-                    } else if (attempt >= 3) {
+                    } else if (attempt >= 4) {
                         break
                     }
                     delay(450L)

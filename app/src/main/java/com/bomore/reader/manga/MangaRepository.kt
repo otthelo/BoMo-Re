@@ -46,19 +46,27 @@ class MangaRepository {
                     return@runCatching fetchNHentaiApiList(query, page)
                 }
 
-                val doc = fetchDocument(targetUrl)
-                var result = when {
-                    host.contains("e-hentai.org") || host.contains("exhentai.org") -> parseEHentaiList(doc)
-                    host.contains("mangatown.com") -> parseMangaTownList(doc)
-                    host.contains("comix.to") -> parseComixList(doc)
-                    host.contains("mangadot.net") -> parseMangaDotList(doc)
-                    host.contains("mangafire.to") -> parseMangaFireList(doc)
-                    else -> parseGenericList(doc)
+                var lastError: Throwable? = null
+                val doc = runCatching { fetchDocument(targetUrl) }
+                    .onFailure { lastError = it }
+                    .getOrNull()
+
+                var result = if (doc != null) {
+                    when {
+                        host.contains("e-hentai.org") || host.contains("exhentai.org") -> parseEHentaiList(doc)
+                        host.contains("mangatown.com") -> parseMangaTownList(doc)
+                        host.contains("comix.to") -> parseComixList(doc)
+                        host.contains("mangadot.net") -> parseMangaDotList(doc)
+                        host.contains("mangafire.to") -> parseMangaFireList(doc)
+                        else -> parseGenericList(doc)
+                    }
+                } else {
+                    emptyList()
                 }
 
                 if (result.isEmpty()) {
                     val waitSel = when {
-                        host.contains("mangafire.to") -> ".unit, a[href*=/manga/]"
+                        host.contains("mangafire.to") -> ".unit img, a[href*=/manga/] img"
                         host.contains("comix.to") -> "a[href*=/title/] img"
                         host.contains("mangadot.net") -> "a[href*=/manga/] img"
                         else -> "a img"
@@ -73,6 +81,8 @@ class MangaRepository {
                             host.contains("mangafire.to") -> parseMangaFireList(renderedDoc)
                             else -> parseGenericList(renderedDoc)
                         }
+                    } else if (doc == null && lastError != null) {
+                        throw lastError!!
                     }
                 }
                 result
@@ -99,8 +109,8 @@ class MangaRepository {
                     return@runCatching MangaDetail(item = item, directPages = pages)
                 }
 
-                val doc = fetchDocument(item.detailUrl)
-                if (host.contains("mangatown.com")) {
+                val doc = runCatching { fetchDocument(item.detailUrl) }.getOrNull()
+                if (host.contains("mangatown.com") && doc != null) {
                     val chapters = parseMangaTownChapters(doc)
                     return@runCatching if (chapters.isNotEmpty()) {
                         MangaDetail(item = item, chapters = chapters)
@@ -109,7 +119,7 @@ class MangaRepository {
                     }
                 }
                 if (host.contains("comix.to")) {
-                    var chapters = parseComixChapters(doc)
+                    var chapters = if (doc != null) parseComixChapters(doc) else emptyList()
                     if (chapters.isEmpty()) {
                         val rendered = WebViewDomFetcher.fetchRenderedHtml(
                             BoMoApp.appContext,
@@ -123,11 +133,11 @@ class MangaRepository {
                     return@runCatching if (chapters.isNotEmpty()) {
                         MangaDetail(item = item, chapters = chapters)
                     } else {
-                        MangaDetail(item = item, directPages = parseComixReaderPages(doc))
+                        MangaDetail(item = item, directPages = if (doc != null) parseComixReaderPages(doc) else emptyList())
                     }
                 }
                 if (host.contains("mangadot.net")) {
-                    var chapters = parseMangaDotChapters(doc)
+                    var chapters = if (doc != null) parseMangaDotChapters(doc) else emptyList()
                     if (chapters.isEmpty()) {
                         val rendered = WebViewDomFetcher.fetchRenderedHtml(
                             BoMoApp.appContext,
@@ -141,11 +151,11 @@ class MangaRepository {
                     return@runCatching if (chapters.isNotEmpty()) {
                         MangaDetail(item = item, chapters = chapters)
                     } else {
-                        MangaDetail(item = item, directPages = parseGenericReaderPages(doc))
+                        MangaDetail(item = item, directPages = if (doc != null) parseGenericReaderPages(doc) else emptyList())
                     }
                 }
                 if (host.contains("mangafire.to")) {
-                    var chapters = parseMangaFireChapters(doc)
+                    var chapters = if (doc != null) parseMangaFireChapters(doc) else emptyList()
                     if (chapters.isEmpty()) {
                         val rendered = WebViewDomFetcher.fetchRenderedHtml(
                             BoMoApp.appContext,
@@ -159,15 +169,15 @@ class MangaRepository {
                     return@runCatching if (chapters.isNotEmpty()) {
                         MangaDetail(item = item, chapters = chapters)
                     } else {
-                        MangaDetail(item = item, directPages = parseGenericReaderPages(doc))
+                        MangaDetail(item = item, directPages = if (doc != null) parseGenericReaderPages(doc) else emptyList())
                     }
                 }
 
-                val chapters = parseGenericChapters(doc)
+                val chapters = if (doc != null) parseGenericChapters(doc) else emptyList()
                 if (chapters.isNotEmpty()) {
                     MangaDetail(item = item, chapters = chapters)
                 } else {
-                    MangaDetail(item = item, directPages = parseGenericReaderPages(doc))
+                    MangaDetail(item = item, directPages = if (doc != null) parseGenericReaderPages(doc) else emptyList())
                 }
             }
         }
@@ -180,12 +190,16 @@ class MangaRepository {
                     return@runCatching fetchNHentaiApiPages(detailUrl)
                 }
 
-                val doc = fetchDocument(detailUrl)
-                var pages = when {
-                    host.contains("e-hentai.org") || host.contains("exhentai.org") -> parseEHentaiGalleryPages(doc)
-                    host.contains("mangatown.com") -> parseMangaTownReaderPages(doc)
-                    host.contains("comix.to") -> parseComixReaderPages(doc)
-                    else -> parseGenericReaderPages(doc)
+                val doc = runCatching { fetchDocument(detailUrl) }.getOrNull()
+                var pages = if (doc != null) {
+                    when {
+                        host.contains("e-hentai.org") || host.contains("exhentai.org") -> parseEHentaiGalleryPages(doc)
+                        host.contains("mangatown.com") -> parseMangaTownReaderPages(doc)
+                        host.contains("comix.to") -> parseComixReaderPages(doc)
+                        else -> parseGenericReaderPages(doc)
+                    }
+                } else {
+                    emptyList()
                 }
 
                 if (pages.isEmpty() && !host.contains("e-hentai.org") && !host.contains("exhentai.org")) {
