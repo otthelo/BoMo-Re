@@ -7,22 +7,29 @@ import android.net.VpnService
 import android.os.Bundle
 import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.MenuBook
-import androidx.compose.material.icons.filled.VpnLock
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -32,19 +39,28 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import com.bomore.reader.data.AppPreferences
 import com.bomore.reader.manga.MangaRepository
+import com.bomore.reader.model.AppThemeMode
 import com.bomore.reader.model.BookFormat
+import com.bomore.reader.model.EpubTheme
 import com.bomore.reader.model.LocalBook
+import com.bomore.reader.model.MangaChapter
 import com.bomore.reader.model.MangaItem
+import com.bomore.reader.model.MangaPage
+import com.bomore.reader.model.MangaReadMode
 import com.bomore.reader.model.MangaSource
 import com.bomore.reader.network.BypassNetworkClient
 import com.bomore.reader.network.BypassVpnService
 import com.bomore.reader.network.DohProvider
 import com.bomore.reader.ui.library.LibraryScreen
 import com.bomore.reader.ui.manga.MangaBrowserScreen
+import com.bomore.reader.ui.manga.MangaChapterListScreen
+import com.bomore.reader.ui.manga.MangaFavoritesScreen
+import com.bomore.reader.ui.manga.MangaHomeScreen
 import com.bomore.reader.ui.manga.MangaReaderScreen
 import com.bomore.reader.ui.reader.EpubReaderScreen
 import com.bomore.reader.ui.reader.PdfReaderScreen
@@ -52,298 +68,471 @@ import com.bomore.reader.ui.settings.BypassSettingsScreen
 import kotlinx.coroutines.launch
 import java.util.UUID
 
+private sealed interface MangaSubScreen {
+    data object Home : MangaSubScreen
+    data class Browser(val source: MangaSource) : MangaSubScreen
+    data object Favorites : MangaSubScreen
+    data class Chapters(val item: MangaItem, val chapters: List<MangaChapter>) : MangaSubScreen
+}
+
 private sealed interface ActiveReader {
-    data class Manga(val item: MangaItem) : ActiveReader
+    data class Manga(
+        val item: MangaItem,
+        val readerTitle: String,
+        val targetUrl: String,
+        val preloadedPages: List<MangaPage>? = null
+    ) : ActiveReader
+
     data class Book(val book: LocalBook) : ActiveReader
 }
 
 class MainActivity : ComponentActivity() {
+    private val incomingUriState = mutableStateOf<Uri?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent?.action == Intent.ACTION_VIEW) {
+            incomingUriState.value = intent.data
+        }
         setContent {
-            MaterialTheme {
-                BoMoMainApp(initialViewUri = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.data)
-            }
+            BoMoMainApp(
+                incomingUri = incomingUriState.value,
+                onConsumeIncomingUri = { incomingUriState.value = null }
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == Intent.ACTION_VIEW) {
+            incomingUriState.value = intent.data
         }
     }
 }
 
 @Composable
-private fun BoMoMainApp(initialViewUri: Uri?) {
+private fun BoMoMainApp(
+    incomingUri: Uri?,
+    onConsumeIncomingUri: () -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = remember { AppPreferences(context) }
     val mangaRepo = remember { MangaRepository() }
 
     val sources by prefs.sourcesFlow.collectAsState(initial = AppPreferences.DEFAULT_SOURCES)
-    val activeSourceUrl by prefs.activeSourceUrlFlow.collectAsState(initial = AppPreferences.DEFAULT_SOURCES.first().url)
+    val favorites by prefs.favoritesFlow.collectAsState(initial = emptyList())
     val books by prefs.booksFlow.collectAsState(initial = emptyList())
     val isDohEnabled by prefs.dohEnabledFlow.collectAsState(initial = true)
     val isDpiBypassEnabled by prefs.dpiBypassFlow.collectAsState(initial = true)
     val dohProvider by prefs.dohProviderFlow.collectAsState(initial = DohProvider.CLOUDFLARE)
+    val themeMode by prefs.themeModeFlow.collectAsState(initial = AppThemeMode.SYSTEM)
+    val mangaReadMode by prefs.mangaReadModeFlow.collectAsState(initial = MangaReadMode.VERTICAL)
+    val epubTheme by prefs.epubThemeFlow.collectAsState(initial = EpubTheme.SEPIA)
+    val epubFontSize by prefs.epubFontSizeFlow.collectAsState(initial = 18)
     val isVpnActive by BypassVpnService.isRunning.collectAsState()
 
-    // Sync bypass settings to singleton network client
-    LaunchedEffect(isDohEnabled, isDpiBypassEnabled, dohProvider) {
-        BypassNetworkClient.dohEnabled = isDohEnabled
-        BypassNetworkClient.dpiBypassEnabled = isDpiBypassEnabled
-        BypassNetworkClient.currentProvider = dohProvider
+    val useDarkTheme = when (themeMode) {
+        AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.DARK -> true
     }
 
-    var selectedTab by remember { mutableIntStateOf(0) }
-    var activeReader by remember { mutableStateOf<ActiveReader?>(null) }
-
-    // Manga browser state
-    var mangaItems by remember { mutableStateOf<List<MangaItem>>(emptyList()) }
-    var mangaLoading by remember { mutableStateOf(false) }
-    var mangaError by remember { mutableStateOf<String?>(null) }
-    var mangaPage by remember { mutableIntStateOf(0) }
-    var searchQuery by remember { mutableStateOf("") }
-
-    fun loadManga(url: String = activeSourceUrl, query: String = searchQuery, page: Int = mangaPage) {
-        scope.launch {
-            mangaLoading = true
-            mangaError = null
-            mangaRepo.fetchMangaList(url, query, page)
-                .onSuccess { mangaItems = it }
-                .onFailure { mangaError = it.message ?: "Gagal terhubung ke $url" }
-            mangaLoading = false
+    MaterialTheme(colorScheme = if (useDarkTheme) darkColorScheme() else lightColorScheme()) {
+        // Sync bypass settings to singleton network client
+        LaunchedEffect(isDohEnabled, isDpiBypassEnabled, dohProvider) {
+            BypassNetworkClient.dohEnabled = isDohEnabled
+            BypassNetworkClient.dpiBypassEnabled = isDpiBypassEnabled
+            BypassNetworkClient.currentProvider = dohProvider
         }
-    }
 
-    LaunchedEffect(activeSourceUrl) {
-        mangaPage = 0
-        loadManga(url = activeSourceUrl, query = searchQuery, page = 0)
-    }
+        var selectedTab by remember { mutableIntStateOf(0) }
+        var mangaSubScreen by remember { mutableStateOf<MangaSubScreen>(MangaSubScreen.Home) }
+        var activeReader by remember { mutableStateOf<ActiveReader?>(null) }
+        var resolvingDetail by remember { mutableStateOf(false) }
 
-    // Handle external PDF/EPUB open intent
-    LaunchedEffect(initialViewUri) {
-        if (initialViewUri != null) {
-            val mime = context.contentResolver.getType(initialViewUri).orEmpty()
-            val name = queryFileName(context, initialViewUri)
-            val format = if (mime.contains("epub") || name.endsWith(".epub", true)) {
-                BookFormat.EPUB
-            } else {
-                BookFormat.PDF
+        // Manga browser state
+        var mangaItems by remember { mutableStateOf<List<MangaItem>>(emptyList()) }
+        var mangaLoading by remember { mutableStateOf(false) }
+        var mangaError by remember { mutableStateOf<String?>(null) }
+        var mangaPage by remember { mutableIntStateOf(0) }
+        var searchQuery by remember { mutableStateOf("") }
+
+        val favoriteUrls = remember(favorites) { favorites.map { it.detailUrl }.toSet() }
+
+        fun toggleFavorite(item: MangaItem) {
+            scope.launch {
+                val updated = if (favoriteUrls.contains(item.detailUrl)) {
+                    favorites.filterNot { it.detailUrl == item.detailUrl }
+                } else {
+                    listOf(item) + favorites
+                }
+                prefs.saveFavorites(updated)
             }
-            val newBook = LocalBook(
-                id = UUID.randomUUID().toString(),
-                title = name,
-                uriString = initialViewUri.toString(),
-                format = format
-            )
-            activeReader = ActiveReader.Book(newBook)
         }
-    }
 
-    val vpnPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            BypassVpnService.start(context)
+        fun loadManga(url: String, query: String = searchQuery, page: Int = mangaPage) {
+            scope.launch {
+                mangaLoading = true
+                mangaError = null
+                mangaRepo.fetchMangaList(url, query, page)
+                    .onSuccess { mangaItems = it }
+                    .onFailure { mangaError = it.message ?: "Gagal terhubung ke $url" }
+                mangaLoading = false
+            }
         }
-    }
 
-    fun toggleVpn() {
-        if (isVpnActive) {
-            BypassVpnService.stop(context)
-        } else {
-            val prepareIntent = VpnService.prepare(context)
-            if (prepareIntent != null) {
-                vpnPermissionLauncher.launch(prepareIntent)
-            } else {
+        fun openMangaItem(item: MangaItem) {
+            scope.launch {
+                resolvingDetail = true
+                mangaRepo.fetchMangaDetail(item)
+                    .onSuccess { detail ->
+                        if (detail.chapters.isNotEmpty()) {
+                            mangaSubScreen = MangaSubScreen.Chapters(item, detail.chapters)
+                        } else {
+                            activeReader = ActiveReader.Manga(
+                                item = item,
+                                readerTitle = item.title,
+                                targetUrl = item.detailUrl,
+                                preloadedPages = detail.directPages.takeIf { it.isNotEmpty() }
+                            )
+                        }
+                    }
+                    .onFailure {
+                        // Fallback directly to reader
+                        activeReader = ActiveReader.Manga(
+                            item = item,
+                            readerTitle = item.title,
+                            targetUrl = item.detailUrl
+                        )
+                    }
+                resolvingDetail = false
+            }
+        }
+
+        // Handle external PDF/EPUB open intent
+        LaunchedEffect(incomingUri) {
+            if (incomingUri != null) {
+                val mime = context.contentResolver.getType(incomingUri).orEmpty()
+                val name = queryFileName(context, incomingUri)
+                val format = if (mime.contains("epub") || name.endsWith(".epub", true)) {
+                    BookFormat.EPUB
+                } else {
+                    BookFormat.PDF
+                }
+                val existing = books.firstOrNull { it.uriString == incomingUri.toString() }
+                val targetBook = existing ?: LocalBook(
+                    id = UUID.randomUUID().toString(),
+                    title = name,
+                    uriString = incomingUri.toString(),
+                    format = format
+                )
+                if (existing == null) {
+                    prefs.saveBooks(listOf(targetBook) + books)
+                }
+                activeReader = ActiveReader.Book(targetBook)
+                onConsumeIncomingUri()
+            }
+        }
+
+        val vpnPermissionLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.StartActivityForResult()
+        ) { result ->
+            if (result.resultCode == Activity.RESULT_OK) {
                 BypassVpnService.start(context)
             }
         }
-    }
 
-    val filePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            }
-            val mime = context.contentResolver.getType(uri).orEmpty()
-            val name = queryFileName(context, uri)
-            val format = if (mime.contains("epub") || name.endsWith(".epub", true)) {
-                BookFormat.EPUB
+        fun toggleVpn() {
+            if (isVpnActive) {
+                BypassVpnService.stop(context)
             } else {
-                BookFormat.PDF
+                val prepareIntent = VpnService.prepare(context)
+                if (prepareIntent != null) {
+                    vpnPermissionLauncher.launch(prepareIntent)
+                } else {
+                    BypassVpnService.start(context)
+                }
             }
-            val newBook = LocalBook(
-                id = UUID.randomUUID().toString(),
-                title = name,
-                uriString = uri.toString(),
-                format = format
-            )
-            scope.launch {
-                val updated = listOf(newBook) + books.filterNot { it.uriString == newBook.uriString }
-                prefs.saveBooks(updated)
-            }
-            activeReader = ActiveReader.Book(newBook)
-        }
-    }
-
-    // If a reader is open, show full-screen reader
-    when (val reader = activeReader) {
-        is ActiveReader.Manga -> {
-            MangaReaderScreen(
-                title = reader.item.title,
-                detailUrl = reader.item.detailUrl,
-                repository = mangaRepo,
-                onBack = { activeReader = null }
-            )
-            return
         }
 
-        is ActiveReader.Book -> {
-            if (reader.book.format == BookFormat.PDF) {
-                PdfReaderScreen(
-                    title = reader.book.title,
-                    uriString = reader.book.uriString,
-                    initialPage = reader.book.lastPage,
-                    onPageChanged = { page ->
-                        scope.launch {
-                            val updated = books.map {
-                                if (it.id == reader.book.id) it.copy(lastPage = page) else it
-                            }
-                            prefs.saveBooks(updated)
-                        }
-                    },
+        val filePickerLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocument()
+        ) { uri ->
+            if (uri != null) {
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
+                val mime = context.contentResolver.getType(uri).orEmpty()
+                val name = queryFileName(context, uri)
+                val format = if (mime.contains("epub") || name.endsWith(".epub", true)) {
+                    BookFormat.EPUB
+                } else {
+                    BookFormat.PDF
+                }
+                val newBook = LocalBook(
+                    id = UUID.randomUUID().toString(),
+                    title = name,
+                    uriString = uri.toString(),
+                    format = format
+                )
+                scope.launch {
+                    val updated = listOf(newBook) + books.filterNot { it.uriString == newBook.uriString }
+                    prefs.saveBooks(updated)
+                }
+                activeReader = ActiveReader.Book(newBook)
+            }
+        }
+
+        // Handle back navigation inside readers or sub-screens
+        BackHandler(enabled = activeReader != null || (selectedTab == 0 && mangaSubScreen !is MangaSubScreen.Home)) {
+            if (activeReader != null) {
+                activeReader = null
+            } else {
+                mangaSubScreen = when (mangaSubScreen) {
+                    is MangaSubScreen.Chapters -> MangaSubScreen.Home
+                    else -> MangaSubScreen.Home
+                }
+            }
+        }
+
+        // Full-screen readers
+        when (val reader = activeReader) {
+            is ActiveReader.Manga -> {
+                MangaReaderScreen(
+                    title = reader.readerTitle,
+                    detailUrl = reader.targetUrl,
+                    preloadedPages = reader.preloadedPages,
+                    initialReadMode = mangaReadMode,
+                    isFavorite = favoriteUrls.contains(reader.item.detailUrl),
+                    onToggleFavorite = { toggleFavorite(reader.item) },
+                    repository = mangaRepo,
                     onBack = { activeReader = null }
                 )
-            } else {
-                EpubReaderScreen(
-                    title = reader.book.title,
-                    uriString = reader.book.uriString,
-                    initialChapter = reader.book.lastPage,
-                    onChapterChanged = { ch ->
-                        scope.launch {
-                            val updated = books.map {
-                                if (it.id == reader.book.id) it.copy(lastPage = ch) else it
-                            }
-                            prefs.saveBooks(updated)
-                        }
-                    },
-                    onBack = { activeReader = null }
-                )
+                return@MaterialTheme
             }
-            return
-        }
 
-        null -> Unit
-    }
-
-    Scaffold(
-        bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    icon = { Icon(Icons.Default.CollectionsBookmark, contentDescription = null) },
-                    label = { Text("Manga") }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Default.MenuBook, contentDescription = null) },
-                    label = { Text("PDF & Ebook") }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Default.VpnLock, contentDescription = null) },
-                    label = { Text("Auto-VPN") }
-                )
-            }
-        }
-    ) { padding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
-            when (selectedTab) {
-                0 -> MangaBrowserScreen(
-                    sources = sources,
-                    activeSourceUrl = activeSourceUrl,
-                    items = mangaItems,
-                    isLoading = mangaLoading,
-                    errorMessage = mangaError,
-                    currentPage = mangaPage,
-                    searchQuery = searchQuery,
-                    isVpnActive = isVpnActive,
-                    isDohEnabled = isDohEnabled,
-                    onSelectSource = { url ->
-                        scope.launch { prefs.setActiveSourceUrl(url) }
-                    },
-                    onAddSource = { name, rawUrl ->
-                        val normalized = mangaRepo.normalizeUrl(rawUrl)
-                        val newSource = MangaSource(
-                            id = UUID.randomUUID().toString(),
-                            name = name,
-                            url = normalized
-                        )
-                        scope.launch {
-                            val updated = sources.filterNot { it.url.equals(normalized, true) } + newSource
-                            prefs.saveSources(updated)
-                            prefs.setActiveSourceUrl(normalized)
-                        }
-                    },
-                    onRemoveSource = { source ->
-                        scope.launch {
-                            val updated = sources.filterNot { it.id == source.id }
-                            if (updated.isNotEmpty()) {
-                                prefs.saveSources(updated)
-                                if (activeSourceUrl.equals(source.url, true)) {
-                                    prefs.setActiveSourceUrl(updated.first().url)
+            is ActiveReader.Book -> {
+                if (reader.book.format == BookFormat.PDF) {
+                    PdfReaderScreen(
+                        title = reader.book.title,
+                        uriString = reader.book.uriString,
+                        initialPage = reader.book.lastPage,
+                        onPageChanged = { page ->
+                            scope.launch {
+                                val updated = books.map {
+                                    if (it.id == reader.book.id) it.copy(lastPage = page) else it
                                 }
+                                prefs.saveBooks(updated)
                             }
-                        }
-                    },
-                    onSearchQueryChange = { searchQuery = it },
-                    onSearchSubmit = {
-                        mangaPage = 0
-                        loadManga(activeSourceUrl, searchQuery, 0)
-                    },
-                    onPageChange = { newPage ->
-                        mangaPage = newPage
-                        loadManga(activeSourceUrl, searchQuery, newPage)
-                    },
-                    onRefresh = { loadManga(activeSourceUrl, searchQuery, mangaPage) },
-                    onToggleVpn = { toggleVpn() },
-                    onOpenManga = { item -> activeReader = ActiveReader.Manga(item) }
-                )
+                        },
+                        onBack = { activeReader = null }
+                    )
+                } else {
+                    EpubReaderScreen(
+                        title = reader.book.title,
+                        uriString = reader.book.uriString,
+                        initialChapter = reader.book.lastPage,
+                        initialTheme = epubTheme,
+                        initialFontSize = epubFontSize,
+                        onChapterChanged = { ch ->
+                            scope.launch {
+                                val updated = books.map {
+                                    if (it.id == reader.book.id) it.copy(lastPage = ch) else it
+                                }
+                                prefs.saveBooks(updated)
+                            }
+                        },
+                        onThemeChanged = { newTheme ->
+                            scope.launch { prefs.setEpubTheme(newTheme) }
+                        },
+                        onFontSizeChanged = { newSize ->
+                            scope.launch { prefs.setEpubFontSize(newSize) }
+                        },
+                        onBack = { activeReader = null }
+                    )
+                }
+                return@MaterialTheme
+            }
 
-                1 -> LibraryScreen(
-                    books = books,
-                    onPickFile = {
-                        filePickerLauncher.launch(
-                            arrayOf("application/pdf", "application/epub+zip")
+            null -> Unit
+        }
+
+        Scaffold(
+            bottomBar = {
+                NavigationBar {
+                    NavigationBarItem(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        icon = { Icon(Icons.Default.CollectionsBookmark, contentDescription = null) },
+                        label = { Text("Manga") }
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        icon = { Icon(Icons.Default.MenuBook, contentDescription = null) },
+                        label = { Text("Ebook") }
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        icon = { Icon(Icons.Default.PictureAsPdf, contentDescription = null) },
+                        label = { Text("PDF Reader") }
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 3,
+                        onClick = { selectedTab = 3 },
+                        icon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                        label = { Text("Setting") }
+                    )
+                }
+            }
+        ) { padding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+            ) {
+                when (selectedTab) {
+                    0 -> when (val sub = mangaSubScreen) {
+                        MangaSubScreen.Home -> MangaHomeScreen(
+                            sources = sources,
+                            favoritesCount = favorites.size,
+                            isVpnActive = isVpnActive,
+                            isDohEnabled = isDohEnabled,
+                            onSelectSource = { source ->
+                                searchQuery = ""
+                                mangaPage = 0
+                                mangaSubScreen = MangaSubScreen.Browser(source)
+                                loadManga(source.url, "", 0)
+                            },
+                            onAddSource = { name, rawUrl ->
+                                val normalized = mangaRepo.normalizeUrl(rawUrl)
+                                val logoUrl = mangaRepo.resolveLogoUrl(normalized)
+                                val newSource = MangaSource(
+                                    id = UUID.randomUUID().toString(),
+                                    name = name,
+                                    url = normalized,
+                                    logoUrl = logoUrl
+                                )
+                                scope.launch {
+                                    val updated = sources.filterNot { it.url.equals(normalized, true) } + newSource
+                                    prefs.saveSources(updated)
+                                }
+                            },
+                            onRemoveSource = { source ->
+                                scope.launch {
+                                    val updated = sources.filterNot { it.id == source.id }
+                                    if (updated.isNotEmpty()) {
+                                        prefs.saveSources(updated)
+                                    }
+                                }
+                            },
+                            onOpenFavorites = { mangaSubScreen = MangaSubScreen.Favorites },
+                            onToggleVpn = { toggleVpn() }
                         )
-                    },
-                    onOpenBook = { book -> activeReader = ActiveReader.Book(book) },
-                    onDeleteBook = { book ->
-                        scope.launch {
-                            prefs.saveBooks(books.filterNot { it.id == book.id })
+
+                        is MangaSubScreen.Browser -> MangaBrowserScreen(
+                            source = sub.source,
+                            items = mangaItems,
+                            favoriteUrls = favoriteUrls,
+                            isLoading = mangaLoading,
+                            errorMessage = mangaError,
+                            currentPage = mangaPage,
+                            searchQuery = searchQuery,
+                            isVpnActive = isVpnActive,
+                            onBack = { mangaSubScreen = MangaSubScreen.Home },
+                            onSearchQueryChange = { searchQuery = it },
+                            onSearchSubmit = {
+                                mangaPage = 0
+                                loadManga(sub.source.url, searchQuery, 0)
+                            },
+                            onPageChange = { newPage ->
+                                mangaPage = newPage
+                                loadManga(sub.source.url, searchQuery, newPage)
+                            },
+                            onRefresh = { loadManga(sub.source.url, searchQuery, mangaPage) },
+                            onToggleVpn = { toggleVpn() },
+                            onOpenManga = { item -> openMangaItem(item) },
+                            onToggleFavorite = { item -> toggleFavorite(item) }
+                        )
+
+                        MangaSubScreen.Favorites -> MangaFavoritesScreen(
+                            favorites = favorites,
+                            onBack = { mangaSubScreen = MangaSubScreen.Home },
+                            onOpenManga = { item -> openMangaItem(item) },
+                            onRemoveFavorite = { item -> toggleFavorite(item) }
+                        )
+
+                        is MangaSubScreen.Chapters -> MangaChapterListScreen(
+                            item = sub.item,
+                            chapters = sub.chapters,
+                            isFavorite = favoriteUrls.contains(sub.item.detailUrl),
+                            onToggleFavorite = { toggleFavorite(sub.item) },
+                            onSelectChapter = { chapter ->
+                                activeReader = ActiveReader.Manga(
+                                    item = sub.item,
+                                    readerTitle = "${sub.item.title} - ${chapter.title}",
+                                    targetUrl = chapter.url
+                                )
+                            },
+                            onBack = { mangaSubScreen = MangaSubScreen.Home }
+                        )
+                    }
+
+                    1 -> LibraryScreen(
+                        books = books,
+                        formatFilter = BookFormat.EPUB,
+                        onPickFile = { filePickerLauncher.launch(arrayOf("application/epub+zip")) },
+                        onOpenBook = { book -> activeReader = ActiveReader.Book(book) },
+                        onDeleteBook = { book ->
+                            scope.launch { prefs.saveBooks(books.filterNot { it.id == book.id }) }
+                        }
+                    )
+
+                    2 -> LibraryScreen(
+                        books = books,
+                        formatFilter = BookFormat.PDF,
+                        onPickFile = { filePickerLauncher.launch(arrayOf("application/pdf")) },
+                        onOpenBook = { book -> activeReader = ActiveReader.Book(book) },
+                        onDeleteBook = { book ->
+                            scope.launch { prefs.saveBooks(books.filterNot { it.id == book.id }) }
+                        }
+                    )
+
+                    3 -> BypassSettingsScreen(
+                        isVpnActive = isVpnActive,
+                        isDohEnabled = isDohEnabled,
+                        isDpiBypassEnabled = isDpiBypassEnabled,
+                        selectedProvider = dohProvider,
+                        themeMode = themeMode,
+                        mangaReadMode = mangaReadMode,
+                        epubTheme = epubTheme,
+                        epubFontSize = epubFontSize,
+                        onToggleVpn = { toggleVpn() },
+                        onToggleDoh = { enabled -> scope.launch { prefs.setDohEnabled(enabled) } },
+                        onToggleDpiBypass = { enabled -> scope.launch { prefs.setDpiBypassEnabled(enabled) } },
+                        onSelectProvider = { p -> scope.launch { prefs.setDohProvider(p) } },
+                        onSelectThemeMode = { m -> scope.launch { prefs.setThemeMode(m) } },
+                        onSelectMangaReadMode = { m -> scope.launch { prefs.setMangaReadMode(m) } },
+                        onSelectEpubTheme = { t -> scope.launch { prefs.setEpubTheme(t) } },
+                        onChangeEpubFontSize = { s -> scope.launch { prefs.setEpubFontSize(s) } }
+                    )
+                }
+
+                if (resolvingDetail) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
                         }
                     }
-                )
-
-                2 -> BypassSettingsScreen(
-                    isVpnActive = isVpnActive,
-                    isDohEnabled = isDohEnabled,
-                    isDpiBypassEnabled = isDpiBypassEnabled,
-                    selectedProvider = dohProvider,
-                    onToggleVpn = { toggleVpn() },
-                    onToggleDoh = { enabled -> scope.launch { prefs.setDohEnabled(enabled) } },
-                    onToggleDpiBypass = { enabled -> scope.launch { prefs.setDpiBypassEnabled(enabled) } },
-                    onSelectProvider = { p -> scope.launch { prefs.setDohProvider(p) } }
-                )
+                }
             }
         }
     }

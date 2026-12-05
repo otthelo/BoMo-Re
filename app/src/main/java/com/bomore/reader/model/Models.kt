@@ -6,14 +6,28 @@ import kotlinx.serialization.Serializable
 data class MangaSource(
     val id: String,
     val name: String,
-    val url: String
+    val url: String,
+    val logoUrl: String = ""
 )
 
+@Serializable
 data class MangaItem(
     val title: String,
     val coverUrl: String,
     val detailUrl: String,
     val category: String = ""
+)
+
+data class MangaChapter(
+    val index: Int,
+    val title: String,
+    val url: String
+)
+
+data class MangaDetail(
+    val item: MangaItem,
+    val chapters: List<MangaChapter> = emptyList(),
+    val directPages: List<MangaPage> = emptyList()
 )
 
 data class MangaPage(
@@ -37,3 +51,23 @@ data class LocalBook(
     val lastPage: Int = 0,
     val addedAt: Long = System.currentTimeMillis()
 )
+
+@Serializable
+enum class AppThemeMode(val label: String) {
+    SYSTEM("Ikuti Sistem"),
+    LIGHT("Mode Terang"),
+    DARK("Mode Gelap")
+}
+
+@Serializable
+enum class MangaReadMode(val label: String) {
+    VERTICAL("Vertikal (Scroll)"),
+    HORIZONTAL("Horizontal (Geser)")
+}
+
+@Serializable
+enum class EpubTheme(val label: String, val bgHex: String, val fgHex: String) {
+    LIGHT("Terang", "#FFFFFF", "#1B1B1F"),
+    SEPIA("Sepia", "#F5ECD9", "#3B2F20"),
+    DARK("Gelap", "#121216", "#E3E2E6")
+}

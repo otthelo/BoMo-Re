@@ -3,9 +3,14 @@ package com.bomore.reader.data
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.bomore.reader.model.AppThemeMode
+import com.bomore.reader.model.EpubTheme
 import com.bomore.reader.model.LocalBook
+import com.bomore.reader.model.MangaItem
+import com.bomore.reader.model.MangaReadMode
 import com.bomore.reader.model.MangaSource
 import com.bomore.reader.network.DohProvider
 import kotlinx.coroutines.flow.Flow
@@ -21,15 +26,29 @@ class AppPreferences(private val context: Context) {
 
     companion object {
         private val KEY_SOURCES = stringPreferencesKey("manga_sources")
-        private val KEY_ACTIVE_SOURCE = stringPreferencesKey("active_source_url")
+        private val KEY_FAVORITES = stringPreferencesKey("manga_favorites")
         private val KEY_BOOKS = stringPreferencesKey("local_books")
         private val KEY_DOH_ENABLED = booleanPreferencesKey("doh_enabled")
         private val KEY_DPI_BYPASS = booleanPreferencesKey("dpi_bypass")
         private val KEY_DOH_PROVIDER = stringPreferencesKey("doh_provider")
+        private val KEY_THEME_MODE = stringPreferencesKey("app_theme_mode")
+        private val KEY_MANGA_READ_MODE = stringPreferencesKey("manga_read_mode")
+        private val KEY_EPUB_THEME = stringPreferencesKey("epub_theme")
+        private val KEY_EPUB_FONT_SIZE = intPreferencesKey("epub_font_size")
 
         val DEFAULT_SOURCES = listOf(
-            MangaSource(id = "ehentai", name = "E-Hentai", url = "https://e-hentai.org/"),
-            MangaSource(id = "nhentai", name = "nhentai", url = "https://nhentai.net/")
+            MangaSource(
+                id = "ehentai",
+                name = "E-Hentai",
+                url = "https://e-hentai.org/",
+                logoUrl = "https://e-hentai.org/favicon.ico"
+            ),
+            MangaSource(
+                id = "nhentai",
+                name = "nhentai",
+                url = "https://nhentai.net/",
+                logoUrl = "https://nhentai.net/favicon.ico"
+            )
         )
     }
 
@@ -40,8 +59,9 @@ class AppPreferences(private val context: Context) {
             .ifEmpty { DEFAULT_SOURCES }
     }
 
-    val activeSourceUrlFlow: Flow<String> = context.dataStore.data.map { prefs ->
-        prefs[KEY_ACTIVE_SOURCE] ?: DEFAULT_SOURCES.first().url
+    val favoritesFlow: Flow<List<MangaItem>> = context.dataStore.data.map { prefs ->
+        val raw = prefs[KEY_FAVORITES] ?: return@map emptyList()
+        runCatching { json.decodeFromString<List<MangaItem>>(raw) }.getOrDefault(emptyList())
     }
 
     val booksFlow: Flow<List<LocalBook>> = context.dataStore.data.map { prefs ->
@@ -56,12 +76,29 @@ class AppPreferences(private val context: Context) {
         runCatching { DohProvider.valueOf(name) }.getOrDefault(DohProvider.CLOUDFLARE)
     }
 
-    suspend fun setActiveSourceUrl(url: String) {
-        context.dataStore.edit { it[KEY_ACTIVE_SOURCE] = url }
+    val themeModeFlow: Flow<AppThemeMode> = context.dataStore.data.map { prefs ->
+        val name = prefs[KEY_THEME_MODE] ?: AppThemeMode.SYSTEM.name
+        runCatching { AppThemeMode.valueOf(name) }.getOrDefault(AppThemeMode.SYSTEM)
     }
+
+    val mangaReadModeFlow: Flow<MangaReadMode> = context.dataStore.data.map { prefs ->
+        val name = prefs[KEY_MANGA_READ_MODE] ?: MangaReadMode.VERTICAL.name
+        runCatching { MangaReadMode.valueOf(name) }.getOrDefault(MangaReadMode.VERTICAL)
+    }
+
+    val epubThemeFlow: Flow<EpubTheme> = context.dataStore.data.map { prefs ->
+        val name = prefs[KEY_EPUB_THEME] ?: EpubTheme.SEPIA.name
+        runCatching { EpubTheme.valueOf(name) }.getOrDefault(EpubTheme.SEPIA)
+    }
+
+    val epubFontSizeFlow: Flow<Int> = context.dataStore.data.map { it[KEY_EPUB_FONT_SIZE] ?: 18 }
 
     suspend fun saveSources(sources: List<MangaSource>) {
         context.dataStore.edit { it[KEY_SOURCES] = json.encodeToString(sources) }
+    }
+
+    suspend fun saveFavorites(favorites: List<MangaItem>) {
+        context.dataStore.edit { it[KEY_FAVORITES] = json.encodeToString(favorites) }
     }
 
     suspend fun saveBooks(books: List<LocalBook>) {
@@ -78,5 +115,21 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setDohProvider(provider: DohProvider) {
         context.dataStore.edit { it[KEY_DOH_PROVIDER] = provider.name }
+    }
+
+    suspend fun setThemeMode(mode: AppThemeMode) {
+        context.dataStore.edit { it[KEY_THEME_MODE] = mode.name }
+    }
+
+    suspend fun setMangaReadMode(mode: MangaReadMode) {
+        context.dataStore.edit { it[KEY_MANGA_READ_MODE] = mode.name }
+    }
+
+    suspend fun setEpubTheme(theme: EpubTheme) {
+        context.dataStore.edit { it[KEY_EPUB_THEME] = theme.name }
+    }
+
+    suspend fun setEpubFontSize(sizePx: Int) {
+        context.dataStore.edit { it[KEY_EPUB_FONT_SIZE] = sizePx }
     }
 }

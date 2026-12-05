@@ -38,12 +38,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-
-private enum class EpubTheme(val label: String, val bgHex: String, val fgHex: String) {
-    LIGHT("Terang", "#FFFFFF", "#1B1B1F"),
-    SEPIA("Sepia", "#F5ECD9", "#3B2F20"),
-    DARK("Gelap", "#121216", "#E3E2E6")
-}
+import com.bomore.reader.model.EpubTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -51,15 +46,19 @@ fun EpubReaderScreen(
     title: String,
     uriString: String,
     initialChapter: Int,
+    initialTheme: EpubTheme,
+    initialFontSize: Int,
     onChapterChanged: (Int) -> Unit,
+    onThemeChanged: (EpubTheme) -> Unit,
+    onFontSizeChanged: (Int) -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     var book by remember { mutableStateOf<EpubBook?>(null) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var chapterIndex by remember { mutableIntStateOf(initialChapter.coerceAtLeast(0)) }
-    var fontSizePx by remember { mutableIntStateOf(18) }
-    var theme by remember { mutableStateOf(EpubTheme.SEPIA) }
+    var fontSizePx by remember { mutableIntStateOf(initialFontSize) }
+    var theme by remember { mutableStateOf(initialTheme) }
 
     LaunchedEffect(uriString) {
         EpubParser.parse(context, uriString)
@@ -106,7 +105,9 @@ fun EpubReaderScreen(
                 actions = {
                     IconButton(
                         onClick = {
-                            fontSizePx = if (fontSizePx >= 26) 14 else fontSizePx + 2
+                            val next = if (fontSizePx >= 26) 14 else fontSizePx + 2
+                            fontSizePx = next
+                            onFontSizeChanged(next)
                         }
                     ) {
                         Icon(Icons.Default.FormatSize, contentDescription = "Ukuran huruf")
@@ -114,7 +115,9 @@ fun EpubReaderScreen(
                     IconButton(
                         onClick = {
                             val values = EpubTheme.entries
-                            theme = values[(theme.ordinal + 1) % values.size]
+                            val nextTheme = values[(theme.ordinal + 1) % values.size]
+                            theme = nextTheme
+                            onThemeChanged(nextTheme)
                         }
                     ) {
                         Icon(Icons.Default.Palette, contentDescription = "Tema baca")
@@ -204,7 +207,12 @@ fun EpubReaderScreen(
                               margin: 0;
                               word-wrap: break-word;
                             }
-                            img { max-width: 100%; height: auto; display: block; margin: 12px auto; }
+                            img, svg, image {
+                              max-width: 100% !important;
+                              height: auto !important;
+                              display: block;
+                              margin: 12px auto;
+                            }
                             h1, h2, h3 { line-height: 1.3; }
                           </style>
                         </head>
@@ -217,10 +225,19 @@ fun EpubReaderScreen(
                         factory = { ctx ->
                             WebView(ctx).apply {
                                 settings.javaScriptEnabled = false
+                                settings.allowFileAccess = true
+                                settings.allowContentAccess = true
+                                settings.loadsImagesAutomatically = true
                             }
                         },
                         update = { webView ->
-                            webView.loadDataWithBaseURL(null, styledHtml, "text/html", "UTF-8", null)
+                            webView.loadDataWithBaseURL(
+                                chapter.baseUrl,
+                                styledHtml,
+                                "text/html",
+                                "UTF-8",
+                                null
+                            )
                         },
                         modifier = Modifier.fillMaxSize()
                     )

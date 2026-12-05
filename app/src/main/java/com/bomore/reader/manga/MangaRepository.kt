@@ -1,5 +1,7 @@
 package com.bomore.reader.manga
 
+import com.bomore.reader.model.MangaChapter
+import com.bomore.reader.model.MangaDetail
 import com.bomore.reader.model.MangaItem
 import com.bomore.reader.model.MangaPage
 import com.bomore.reader.network.BypassNetworkClient
@@ -45,6 +47,36 @@ class MangaRepository {
                 when {
                     host.contains("e-hentai.org") || host.contains("exhentai.org") -> parseEHentaiList(doc)
                     else -> parseGenericList(doc)
+                }
+            }
+        }
+
+    fun resolveLogoUrl(rawUrl: String): String {
+        val normalized = normalizeUrl(rawUrl)
+        val host = runCatching { URI(normalized).host }.getOrNull().orEmpty()
+        return if (host.isNotBlank()) "https://$host/favicon.ico" else ""
+    }
+
+    suspend fun fetchMangaDetail(item: MangaItem): Result<MangaDetail> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val host = runCatching { URI(item.detailUrl).host.orEmpty() }.getOrDefault("")
+                if (host.contains("nhentai.net")) {
+                    val pages = fetchNHentaiApiPages(item.detailUrl)
+                    return@runCatching MangaDetail(item = item, directPages = pages)
+                }
+                if (host.contains("e-hentai.org") || host.contains("exhentai.org")) {
+                    val doc = fetchDocument(item.detailUrl)
+                    val pages = parseEHentaiGalleryPages(doc)
+                    return@runCatching MangaDetail(item = item, directPages = pages)
+                }
+
+                val doc = fetchDocument(item.detailUrl)
+                val chapters = parseGenericChapters(doc)
+                if (chapters.isNotEmpty()) {
+                    MangaDetail(item = item, chapters = chapters)
+                } else {
+                    MangaDetail(item = item, directPages = parseGenericReaderPages(doc))
                 }
             }
         }
@@ -303,6 +335,41 @@ class MangaRepository {
             if (items.size >= 80) break
         }
         return items
+    }
+
+    private fun parseGenericChapters(doc: Document): List<MangaChapter> {
+        val selectors = listOf(
+            ".wp-manga-chapter a",
+            ".chapter-list a",
+            ".chapters a",
+            "#chapterlist a",
+            ".eplister a",
+            "a[href*=chapter]",
+            "a[href*=episode]",
+            "a[href*=/ch-]",
+            "a[href*=/ep-]"
+        )
+        val seen = HashSet<String>()
+        val chapters = mutableListOf<MangaChapter>()
+        for (selector in selectors) {
+            val els = doc.select(selector)
+            if (els.isNotEmpty()) {
+                for (el in els) {
+                    val href = el.absUrl("href")
+                    if (href.isBlank() || href.startsWith("javascript:") || !seen.add(href)) continue
+                    val title = el.text().trim().ifBlank { "Episode ${chapters.size + 1}" }
+                    chapters.add(
+                        MangaChapter(
+                            index = chapters.size,
+                            title = title,
+                            url = href
+                        )
+                    )
+                }
+                if (chapters.isNotEmpty()) break
+            }
+        }
+        return chapters
     }
 
     private fun parseGenericReaderPages(doc: Document): List<MangaPage> {

@@ -12,7 +12,8 @@ import java.util.zip.ZipFile
 data class EpubChapter(
     val index: Int,
     val title: String,
-    val htmlContent: String
+    val htmlContent: String,
+    val baseUrl: String
 )
 
 data class EpubBook(
@@ -25,14 +26,39 @@ object EpubParser {
     suspend fun parse(context: Context, uriString: String): Result<EpubBook> = withContext(Dispatchers.IO) {
         runCatching {
             val uri = Uri.parse(uriString)
-            val tempFile = File(context.cacheDir, "active_epub_${uriString.hashCode()}.epub")
+            val hash = uriString.hashCode()
+            val tempFile = File(context.cacheDir, "active_epub_$hash.epub")
             context.contentResolver.openInputStream(uri)?.use { input ->
                 tempFile.outputStream().use { output ->
                     input.copyTo(output)
                 }
             } ?: error("File EPUB tidak dapat dibaca")
 
+            val extractDir = File(context.cacheDir, "epub_extracted_$hash")
+            if (!extractDir.exists()) {
+                extractDir.mkdirs()
+            }
+
             ZipFile(tempFile).use { zip ->
+                // Extract all assets (images, fonts, CSS) so WebView can resolve relative paths
+                val canonicalRoot = extractDir.canonicalPath
+                val entries = zip.entries()
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    if (entry.isDirectory) continue
+                    val outFile = File(extractDir, entry.name)
+                    // Prevent Zip Slip
+                    if (!outFile.canonicalPath.startsWith(canonicalRoot + File.separator)) continue
+                    outFile.parentFile?.mkdirs()
+                    if (!outFile.exists() || outFile.length() != entry.size) {
+                        zip.getInputStream(entry).use { input ->
+                            outFile.outputStream().use { output ->
+                                input.copyTo(output)
+                            }
+                        }
+                    }
+                }
+
                 val containerEntry = zip.getEntry("META-INF/container.xml")
                     ?: error("container.xml tidak ditemukan di EPUB")
                 val containerXml = zip.getInputStream(containerEntry).bufferedReader().readText()
@@ -71,10 +97,15 @@ object EpubParser {
 
                     // Strip external scripts for safety
                     doc.select("script").remove()
+
+                    val chapterDir = File(extractDir, chapterPath).parentFile ?: extractDir
+                    val baseUrl = "file://${chapterDir.absolutePath}/"
+
                     EpubChapter(
                         index = idx,
                         title = chapterTitle,
-                        htmlContent = doc.body()?.html() ?: rawHtml
+                        htmlContent = doc.body()?.html() ?: rawHtml,
+                        baseUrl = baseUrl
                     )
                 }
 

@@ -16,6 +16,8 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.CircularProgressIndicator
@@ -47,23 +49,39 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.bomore.reader.manga.MangaRepository
 import com.bomore.reader.model.MangaPage
+import com.bomore.reader.model.MangaReadMode
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MangaReaderScreen(
     title: String,
     detailUrl: String,
+    preloadedPages: List<MangaPage>? = null,
+    initialReadMode: MangaReadMode = MangaReadMode.VERTICAL,
+    isFavorite: Boolean = false,
+    onToggleFavorite: (() -> Unit)? = null,
     repository: MangaRepository,
     onBack: () -> Unit
 ) {
-    var pages by remember { mutableStateOf<List<MangaPage>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
+    var pages by remember { mutableStateOf<List<MangaPage>>(preloadedPages.orEmpty()) }
+    var isLoading by remember { mutableStateOf(preloadedPages == null) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
-    var verticalMode by remember { mutableStateOf(true) }
+    var verticalMode by remember { mutableStateOf(initialReadMode == MangaReadMode.VERTICAL) }
     var showHud by remember { mutableStateOf(true) }
     val resolvedUrls = remember { mutableStateMapOf<Int, String>() }
 
-    LaunchedEffect(detailUrl) {
+    LaunchedEffect(detailUrl, preloadedPages) {
+        if (preloadedPages != null) {
+            pages = preloadedPages
+            preloadedPages.forEach { p ->
+                if (!p.directImageUrl.isNullOrBlank()) {
+                    resolvedUrls[p.index] = p.directImageUrl
+                }
+            }
+            isLoading = false
+            return@LaunchedEffect
+        }
+
         isLoading = true
         errorMsg = null
         repository.fetchMangaPages(detailUrl)
@@ -184,6 +202,15 @@ fun MangaReaderScreen(
                     }
                 },
                 actions = {
+                    if (onToggleFavorite != null) {
+                        IconButton(onClick = onToggleFavorite) {
+                            Icon(
+                                imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                contentDescription = "Favorite",
+                                tint = if (isFavorite) Color(0xFFFF4D6D) else Color.White
+                            )
+                        }
+                    }
                     IconButton(onClick = { verticalMode = !verticalMode }) {
                         Icon(
                             imageVector = if (verticalMode) Icons.Default.SwapHoriz else Icons.Default.SwapVert,
