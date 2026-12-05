@@ -191,9 +191,19 @@ class MangaRepository {
         if (isMangaFire) {
             return if (query.isNotBlank()) {
                 val encoded = java.net.URLEncoder.encode(query, "UTF-8")
-                "https://mangafire.to/filter?keyword=$encoded&page=${page + 1}"
+                "https://mangafire.to/browse?keyword=$encoded&page=${page + 1}"
             } else {
-                if (page > 0) "https://mangafire.to/filter?page=${page + 1}" else baseUrl
+                val cleanBase = if (baseUrl.contains("/browse") || baseUrl.contains("/filter")) {
+                    baseUrl
+                } else {
+                    "https://mangafire.to/browse?sort=chapter_updated_at:desc"
+                }
+                if (page == 0) {
+                    cleanBase
+                } else {
+                    val sep = if (cleanBase.contains("?")) "&" else "?"
+                    "$cleanBase${sep}page=${page + 1}"
+                }
             }
         }
 
@@ -686,20 +696,45 @@ class MangaRepository {
     }
 
     private fun parseMangaFireList(doc: Document): List<MangaItem> {
-        val cards = doc.select(".unit, .original.card-lg .unit")
         val items = mutableListOf<MangaItem>()
+        val cards = doc.select(".unit, .original.card-lg .unit, .manga-list .item")
         for (card in cards) {
-            val linkEl = card.selectFirst(".info > a, a.poster") ?: continue
+            val linkEl = card.selectFirst(".info > a, a.poster, a[href*=/manga/]") ?: continue
             val detailUrl = linkEl.absUrl("href")
             if (detailUrl.isBlank()) continue
             val img = card.selectFirst("img")
             val coverUrl = img?.let { it.absUrl("data-src").ifBlank { it.absUrl("src") } }.orEmpty()
-            val title = card.selectFirst(".info > a")?.text()
+            val title = card.selectFirst(".info > a, .title")?.text()
+                ?.ifBlank { linkEl.attr("title") }
                 ?.ifBlank { img?.attr("alt").orEmpty() }
                 ?.trim()
                 .orEmpty()
                 .ifBlank { "Manga" }
             items.add(MangaItem(title = title, coverUrl = coverUrl, detailUrl = detailUrl, category = "MangaFire"))
+        }
+        if (items.isNotEmpty()) return items
+
+        // Fallback: check embedded JSON (if SPA/SSR embeds initial-data)
+        val rawJson = doc.selectFirst("script#initial-data")?.data()
+        if (!rawJson.isNullOrBlank()) {
+            val seen = HashSet<String>()
+            runCatching {
+                val root = JSONObject(rawJson)
+                collectComixMangaObjects(root, items, seen)
+            }
+            if (items.isNotEmpty()) return items
+        }
+
+        // Fallback: direct /manga/ links
+        val seen = HashSet<String>()
+        for (a in doc.select("a[href*=/manga/]")) {
+            val href = a.absUrl("href")
+            if (href.isBlank() || !seen.add(href)) continue
+            val img = a.selectFirst("img") ?: a.parent()?.selectFirst("img") ?: continue
+            val cover = img.absUrl("data-src").ifBlank { img.absUrl("src") }
+            if (cover.isBlank()) continue
+            val title = a.attr("title").ifBlank { img.attr("alt") }.ifBlank { a.text() }.trim().ifBlank { "Manga" }
+            items.add(MangaItem(title = title, coverUrl = cover, detailUrl = href, category = "MangaFire"))
         }
         return if (items.isNotEmpty()) items else parseGenericList(doc)
     }
